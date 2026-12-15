@@ -1,0 +1,189 @@
+"""Offline integration checks for date-bounded, idempotent daily bar acquisition."""
+
+from datetime import date, datetime
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import requests
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from data_provider.board_daily import RateLimited
+from src.repositories import board_archive as repo
+from src.services import board_prices
+from src.storage import Base, BoardArchiveBar
+
+
+EARLY = date(2026, 12, 11)
+PREVIOUS = date(2026, 12, 14)
+TODAY = date(2026, 12, 15)
+
+
+@pytest.fixture
+def db(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'prices.sqlite'}")
+    Base.metadata.create_all(engine, tables=[m.__table__ for m in (
+        repo.Run, repo.Stock, repo.Member, repo.Theme, repo.Evidence, repo.Link, BoardArchiveBar)])
+    try:
+        yield SimpleNamespace(session_scope=sessionmaker(bind=engine).begin)
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def fetch(monkeypatch):
+    monkeypatch.setattr(requests.Session, "request", lambda *a, **kw: pytest.fail("unexpected HTTP request"))
+    daily = Mock()
+    monkeypatch.setattr(board_prices, "fetch_daily", daily)
+    return daily
+
+
+def _archive(db, day, closing, *, broken=None, partial=False):
+    observed = datetime.fromisoformat(f"{day}T{18 if partial else 16}:30:00+08:00")
+    sources = {"closed": {"status": "ok"}, "broken": {"status": "unavailable" if partial else "ok"}}
+    stocks = [
+        {"code": code, "name": "样本", "pool": pool, "price_fen": price}
+        for pool, mapping in (("closed", closing), ("broken", broken or {}))
+        for code, price in mapping.items()
+    ]
+    return repo.save(db, day, observed, sources, stocks, [], [])
+
+
+def _bar(day, close=1000, volume=8000):
+    return {
+        "date": day.isoformat(), "open_fen": close - 20, "high_fen": close, "low_fen": close - 40,
+        "close_fen": close, "volume_shares": volume, "amount_yuan": None, "pre_close_fen": None,
+    }
+
+
+def _response(*rows, source="eastmoney"):
+    return {"source": source, "url": "https://example.org/history", "rows": list(rows)}
+
+
+def _bars(db):
+    with db.session_scope() as session:
+        return {
+            (bar.code, bar.trade_date): (bar.source, bar.observed_at, json.loads(bar.detail))
+            for bar in session.scalars(select(BoardArchiveBar))
+        }
+
+
+def _counts(result):
+    return result["requested"], result["saved"], result["failed"], result["stopped"]
+
+
+def test_select_preferred_per_session_and_latest_priced_anchor_once(db, fetch):
+    _archive(db, EARLY, {"000005": 1050})  # Outside the requested sessions.
+    _archive(db, PREVIOUS, {"000001": 900, "000002": 920})
+    _archive(db, TODAY, {"000001": 990, "000002": None, "000004": None}, broken={"000003": 945})
+    _archive(db, TODAY, {"000001": 500, "000006": 1080}, partial=True)
+    expected = {"000001": (TODAY, 990), "000002": (PREVIOUS, 920), "000003": (TODAY, 945)}
+
+    def load(code, day, count=30):
+        anchor, price = expected[code]
+        assert day == anchor
+        return _response(_bar(day, price))
+
+    fetch.side_effect = load
+    days = [TODAY, PREVIOUS, TODAY]
+    assert _counts(board_prices.fill_prices(db, days, interval=0)) == (3, 3, 0, False)
+    assert fetch.call_count == 3
+    assert set(_bars(db)) == {(code, day) for code, (day, _) in expected.items()}
+    fetch.reset_mock()
+    assert _counts(board_prices.fill_prices(db, [PREVIOUS, TODAY], interval=0)) == (0, 0, 0, False)
+    fetch.assert_not_called()
+
+
+def test_overlapping_windows_preserve_original_source_observation_and_prices(db, fetch):
+    _archive(db, PREVIOUS, {"000001": 1000})
+    fetch.return_value = _response(_bar(EARLY, 980), _bar(PREVIOUS))
+    assert _counts(board_prices.fill_prices(db, [PREVIOUS], interval=0)) == (1, 1, 0, False)
+    before = _bars(db)
+    assert len(before) == 2
+    source, stamp, detail = before["000001", PREVIOUS]
+    assert source == "eastmoney" and stamp is not None
+    assert detail["close_fen"] == 1000 and detail["volume_shares"] == 8000
+
+    _archive(db, TODAY, {"000001": 1100})
+    fetch.return_value = _response(_bar(PREVIOUS, volume=9999), _bar(TODAY, 1100), source="tencent")
+    assert _counts(board_prices.fill_prices(db, [PREVIOUS, TODAY], interval=0)) == (1, 1, 0, False)
+    after = _bars(db)
+    assert len(after) == 3
+    assert all(after[key] == value for key, value in before.items())
+    assert after["000001", TODAY][0] == "tencent"
+    assert after["000001", TODAY][2]["close_fen"] == 1100
+
+
+def test_mismatched_close_discards_entire_window_and_remains_retryable(db, fetch):
+    _archive(db, TODAY, {"000001": 1000})
+    fetch.return_value = _response(_bar(PREVIOUS, 950), _bar(TODAY, 999))
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (1, 0, 1, False)
+    assert not _bars(db)
+    fetch.return_value = _response(_bar(TODAY))
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (1, 1, 0, False)
+
+
+def test_rate_limit_stops_immediately_preserving_commits_and_retry_skips_them(db, fetch):
+    _archive(db, TODAY, {"000001": 1000, "000002": 1000, "000003": 1000})
+    fetch.side_effect = [_response(_bar(TODAY)), RateLimited("60")]
+    result = board_prices.fill_prices(db, [TODAY], interval=0)
+    assert _counts(result) == (3, 1, 1, True)
+    assert fetch.call_count == 2
+    saved = _bars(db)
+    assert len(saved) == 1
+    fetch.reset_mock()
+    fetch.side_effect = None
+    fetch.return_value = _response(_bar(TODAY))
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (2, 2, 0, False)
+    assert fetch.call_count == 2
+    assert len(_bars(db)) == 3
+
+
+def test_only_consecutive_failures_trip_the_breaker(db, fetch):
+    _archive(db, TODAY, {f"{i:06}": 1000 for i in range(1, 12)})
+    fetch.side_effect = [ValueError("offline")] * 4 + [_response(_bar(TODAY))] + [ValueError("offline")] * 5
+    result = board_prices.fill_prices(db, [TODAY], interval=0)
+    assert _counts(result) == (11, 1, 9, True)
+    assert fetch.call_count == 10
+    assert len(_bars(db)) == 1
+
+
+def test_no_session_never_fetches_an_unrelated_archive(db, fetch):
+    _archive(db, TODAY, {"000001": 1000})
+    assert _counts(board_prices.fill_prices(db, [PREVIOUS], interval=0)) == (0, 0, 0, False)
+    fetch.assert_not_called()
+
+
+def test_auto_avoids_repeated_primary_outages_after_two_verified_fallbacks(db, fetch):
+    _archive(db, TODAY, {"000001": 1000, "000002": 1000, "000003": 1000})
+    fetch.return_value = _response(_bar(TODAY), source="sina")
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (3, 3, 0, False)
+    assert [call.kwargs for call in fetch.call_args_list] == [{}, {}, {"sina_only": True}]
+
+
+@pytest.mark.parametrize("window", [[], [_bar(EARLY)], [_bar(TODAY), _bar(PREVIOUS)]])
+def test_no_stale_or_future_quotes_even_if_closing_price_matches(db, fetch, window):
+    _archive(db, PREVIOUS, {"000001": 1000})
+    fetch.return_value = _response(*window)
+    assert _counts(board_prices.fill_prices(db, [PREVIOUS], interval=0)) == (1, 0, 1, False)
+    assert not _bars(db)
+
+
+def test_concurrent_conflicting_anchor_rolls_back_other_new_bars(db, fetch):
+    _archive(db, TODAY, {"000001": 1000})
+
+    def competing_observation(code, day, count=30):
+        # A second writer publishes this code after target selection, before this batch commits.
+        with db.session_scope() as session:
+            session.add(BoardArchiveBar(code=code, trade_date=day, source="tencent",
+                                        detail=json.dumps(_bar(day, 999))))
+        return _response(_bar(PREVIOUS, 950), _bar(day, 1000))
+
+    fetch.side_effect = competing_observation
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (1, 0, 1, False)
+    persisted = _bars(db)
+    assert set(persisted) == {("000001", TODAY)}
+    assert persisted["000001", TODAY][0] == "tencent"
+    assert persisted["000001", TODAY][2]["close_fen"] == 999

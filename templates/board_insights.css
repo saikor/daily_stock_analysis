@@ -1,0 +1,47 @@
+{% raw %}
+#rotation{margin-top:14px;padding-top:13px;padding-bottom:12px}
+#rotation button,#lens,.drill{font-size:13px;padding:4px 10px}
+#rotation h2{margin-right:8px}
+#lens{width:224px}
+#quick{display:flex;overflow:auto;gap:7px;padding:12px 0}
+#quick button{white-space:nowrap;font-weight:500;border-color:transparent;background:#f3f6f8}
+#quick button[aria-pressed=true]{background:#153f52;color:white}
+#quick strong{margin-left:9px}
+#focus{display:grid;grid-template-columns:minmax(350px,1fr) 1.17fr;gap:24px}
+#focus h3{font-size:16px}
+#focus .pill{font-weight:500;vertical-align:2px}
+#focus .prior{border-left:1px solid #e1ebef;padding-left:22px;min-width:0}
+#focus .prior p,#focus .prior small{font-size:13px;display:block;margin-top:5px}
+#focus .prior .badge-row{margin:6px 0;gap:6px;max-height:110px;overflow:auto}
+#rotation .drill,.drill{font-size:12px;background:#f4f8fa;padding:4px 7px;border:1px solid #e3ebee}
+#rotation button.drill:hover,.drill:hover{border-color:#139078}
+#rotation .filter{background:#007967;color:white;border:none}
+#rotation .trend{display:flex;gap:4px;margin:5px 0 4px}
+#rotation .trend div{flex:1;min-width:0;text-align:center;display:flex;flex-direction:column;justify-content:flex-end;font-size:12px;line-height:18px;background:linear-gradient(transparent 75%,#f5f9fa 75%)}
+#rotation .trend i{display:block;background:#97bbc3;width:min(60%,33px);margin:2px auto 0;border-radius:3px 3px 0 0}
+#rotation .trend div:last-child i{background:#008676}
+#rotation .trend small{margin-top:4px;font-size:11px}
+#rotation .rules{border-top:1px solid #edf1f4;margin-top:10px;padding-top:8px;font-size:12px;color:#5d7480}
+#rotation .rules summary{font-weight:400}
+#rotation #practice summary{font-weight:600;color:#006d61;font-size:14px}
+#lesson .comparison{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:9px 0}
+.comparison article{padding:10px;background:#f5f8fa;border-radius:8px;min-width:0}
+#lesson .comparison button{background:white;font-weight:600}
+#lesson .comparison p{margin:4px 0 0}
+.comparison .trail{max-width:350px}
+@media(max-width:580px){#lesson .comparison{grid-template-columns:minmax(0,1fr)}}
+.trail{display:flex;gap:4px;margin:7px 0;justify-content:flex-end}
+.trail span{flex:1;text-align:center;font-size:12px;background:#f2f5f7;border-radius:4px;color:#748896;min-width:0;padding:4px 0}
+.trail .hit{background:#ffefec;color:#b53e32;font-weight:bold}
+.trail .fail{background:#e0f4ee;color:#04765e;font-weight:bold}
+.trail small{display:block;font-weight:400;font-size:11px}
+.price-chart{display:block;width:100%;margin-top:7px}
+.price-chart [data-bar]{cursor:crosshair;fill:transparent}
+.price-chart [data-bar]:hover,.price-chart [data-bar]:focus{fill:#38608f14;outline:0}
+#bar-note{font-size:12px;min-height:40px;padding:4px 6px;background:#f3f7f9;color:#365260;border-radius:4px}
+#info .role{padding:9px 11px;background:#f3f8fa;border-radius:7px;margin-top:11px}
+#info .role p{margin:2px 0}
+#info .role .tag{margin-right:6px;font-weight:bold}
+@media(max-width:990px){#focus{grid-template-columns:1fr;gap:8px}#focus .prior{padding:9px 0 0;border-top:1px solid #edf1f4;border-left:none}}
+@media(max-width:700px){#rotation .trend{gap:2px}#rotation .trend small,.trail small{font-size:10px}#rotation h2{margin:0}#rotation .tabs{gap:6px}#rotation .tabs button{font-size:12px;padding:4px 7px}#lens{width:100%}.trail{gap:2px}#rotation .trend div{line-height:15px}.trail span{font-size:11px}#focus{grid-template-columns:minmax(0,1fr)}#focus h3{font-size:15px}}
+{% endraw %}

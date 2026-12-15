@@ -420,6 +420,77 @@ class MarketSentimentSnapshot(Base):
     created_at = Column(DateTime, nullable=False, default=utc_naive_now)
 
 
+class BoardArchiveRun(Base):
+    """A coherent revision of one closing review. Older runs remain readable."""
+
+    __tablename__ = "board_archive_runs"
+    id = Column(Integer, primary_key=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    observed_at = Column(DateTime, nullable=False)
+    digest = Column(String(64), nullable=False)
+    summary = Column(Text, nullable=False)
+    __table_args__ = (UniqueConstraint("trade_date", "digest"),)
+
+
+class BoardArchiveStock(Base):
+    __tablename__ = "board_archive_stocks"
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), primary_key=True)
+    code = Column(String(6), primary_key=True)
+    pool = Column(String(12), nullable=False)
+    streak = Column(Integer)
+    first_seal = Column(String(8))
+    last_seal = Column(String(8))
+    break_count = Column(Integer)
+    detail = Column(Text, nullable=False)
+    __table_args__ = (Index("ix_board_stock_history", "code", "run_id"),)
+
+
+class BoardArchiveBar(Base):
+    """Unadjusted daily quotes, independent of the immutable closing snapshots."""
+
+    __tablename__ = "board_archive_bars"
+    code = Column(String(6), primary_key=True)
+    trade_date = Column(Date, primary_key=True)
+    source = Column(String(24), nullable=False)
+    observed_at = Column(DateTime, nullable=False, default=utc_naive_now)
+    detail = Column(Text, nullable=False)
+
+
+class BoardArchiveTheme(Base):
+    __tablename__ = "board_archive_themes"
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), primary_key=True)
+    theme_id = Column(String(128), primary_key=True)
+    name = Column(String(128), nullable=False)
+    detail = Column(Text, nullable=False)
+
+
+class BoardArchiveMember(Base):
+    __tablename__ = "board_archive_members"
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), primary_key=True)
+    theme_id = Column(String(128), primary_key=True)
+    code = Column(String(6), primary_key=True)
+    name = Column(String(128), nullable=False)
+    __table_args__ = (Index("ix_board_membership_by_code", "code", "run_id"),)
+
+
+class BoardArchiveEvidence(Base):
+    """Content addressed evidence. All stored datetime columns use naive UTC."""
+
+    __tablename__ = "board_archive_evidence"
+    fingerprint = Column(String(64), primary_key=True)
+    code = Column(String(6), nullable=False, index=True)
+    kind = Column(String(32), nullable=False)
+    published_at = Column(DateTime)
+    first_seen_at = Column(DateTime, nullable=False)
+    detail = Column(Text, nullable=False)
+
+
+class BoardArchiveLink(Base):
+    __tablename__ = "board_archive_links"
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), primary_key=True)
+    fingerprint = Column(String(64), ForeignKey("board_archive_evidence.fingerprint"), primary_key=True)
+
+
 class BacktestResult(Base):
     """单条分析记录的回测结果。"""
 

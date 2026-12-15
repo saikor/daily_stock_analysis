@@ -1,0 +1,148 @@
+"""Build a point-in-time, source-labelled close archive without invoking analysis or an LLM."""
+
+from datetime import date, datetime, time
+import logging
+import re
+from urllib.parse import urlsplit
+
+from src.core.trading_calendar import get_market_now
+from src.repositories import board_archive as repo
+from src.services.market_sentiment import trading_sessions
+
+logger = logging.getLogger(__name__)
+CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d")
+
+
+def _url(value):
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
+        raise ValueError("Invalid source URL")
+
+
+def _codes(rows):
+    codes = {row["code"] for row in rows}
+    if len(codes) != len(rows) or any(not re.fullmatch(r"[0-9]{6}", c) for c in codes):
+        raise ValueError("Invalid or duplicate code")
+    return codes
+
+
+def _valid_pool(rows, kind):
+    _codes(rows)
+    for row in rows:
+        streak = row.get("streak")
+        if streak is not None and (type(streak) is not int or streak < 1 or kind == "broken"):
+            raise ValueError("Invalid streak")
+        for key in ("first_seal", "last_seal"):
+            if row.get(key) is not None and not CLOCK.fullmatch(row[key]):
+                raise ValueError("Invalid seal time")
+        if row.get("first_seal") and row.get("last_seal") and row["first_seal"] > row["last_seal"]:
+            raise ValueError("Inverted seal times")
+
+
+def _valid_themes(themes):
+    if len({t["id"] for t in themes}) != len(themes):
+        raise ValueError("Duplicate theme")
+    for theme in themes:
+        codes = _codes(theme["members"])
+        if not codes or (theme["complete"] and theme.get("expected") not in (None, len(codes))):
+            raise ValueError("Theme membership count mismatch")
+        theme["members"].sort(key=lambda m: m["code"])
+
+
+def _valid_news(items, codes, day):
+    for item in items:
+        _url(item["url"])
+        if item["code"] not in codes or item["kind"] not in {"news", "attribution", "announcement"}:
+            raise ValueError("Invalid evidence scope")
+        for field in ("published_at", "observed_at"):
+            if item.get(field):
+                stamp = datetime.fromisoformat(item[field])
+                if stamp.tzinfo is None:
+                    raise ValueError("Missing evidence timezone")
+                if field == "published_at" and stamp.astimezone(repo.SHANGHAI).date() != day:
+                    raise ValueError("Evidence date mismatch")
+
+
+def _fetch(sources, day, key, loader, field, validate):
+    """Do not silently interpret failed suppliers as empty lists or expose request secrets."""
+    try:
+        result = loader()
+        if result["trade_date"] != str(day) or not result["source"]:
+            raise ValueError("Supplier day mismatch")
+        _url(result["url"])
+        rows = result[field]
+        if not isinstance(rows, list):
+            raise ValueError("Invalid response")
+        validate(rows)
+        errors = result.get("errors") or []
+        partial = bool(errors) or (key == "themes" and (not rows or any(not t["complete"] for t in rows)))
+        sources[key] = {
+            "status": "partial" if partial else "ok", "source": result["source"], "url": result["url"],
+            "observed_at": get_market_now("cn").isoformat(), "count": len(rows),
+            "errors": [str(e)[:150] for e in errors[:10]], "total": result.get("total"),
+        }
+        return rows
+    except Exception as exc:
+        # Each independent source is a fault boundary. Only the exception class enters the report.
+        logger.warning("Board archive %s unavailable on %s (%s)", key, day, type(exc).__name__)
+        sources[key] = {"status": "unavailable", "error": type(exc).__name__}
+        return []
+
+
+def collect(database, day: date, *, theme_limit=20):
+    from data_provider.board_pool import fetch_pool
+    from data_provider.board_themes import fetch_themes
+    from data_provider.board_news import fetch_news
+
+    now = get_market_now("cn")
+    if day > now.date() or (day == now.date() and now.time() < time(15, 30)):
+        raise ValueError("Wait for the completed trading session")
+    if not trading_sessions(day, day):
+        raise ValueError("Not a trading day")
+    if not 1 <= theme_limit <= 20:
+        raise ValueError("Use 1 to 20 concepts")
+    sources = {}
+    closed = _fetch(sources, day, "closed", lambda: fetch_pool(day, "closed"), "rows",
+                    lambda rows: _valid_pool(rows, "closed"))
+    broken = _fetch(sources, day, "broken", lambda: fetch_pool(day, "broken"), "rows",
+                    lambda rows: _valid_pool(rows, "broken"))
+    overlap = _codes(closed) & _codes(broken)
+    if overlap:
+        sources["broken"].update(status="conflict", overlap=sorted(overlap))
+        broken = []
+    stocks = [dict(row, pool=kind) for kind, rows in (("closed", closed), ("broken", broken)) for row in rows]
+    codes = sorted(_codes(stocks))
+    items = []
+    if codes:
+        has_reason = sources["closed"].get("source") == "ths"
+        items = _fetch(sources, day, "news",
+                       lambda: fetch_news(day, codes, include_attributions=not has_reason), "items",
+                       lambda rows: _valid_news(rows, codes, day))
+        attributed = {i["code"] for i in items if i["kind"] == "attribution"}
+        for s in stocks:
+            if s["pool"] == "closed" and s.get("reason") and s["code"] not in attributed:
+                origin = sources[s["pool"]]
+                items.append({
+                    "code": s["code"], "kind": "attribution", "title": "同花顺涨停归因",
+                    "summary": s["reason"], "source": "同花顺", "url": s.get("source_url") or origin["url"],
+                    "observed_at": s.get("observed_at") or origin["observed_at"], "published_at": None,
+                    "themes": list(dict.fromkeys(t.strip() for t in re.split(r"[+＋]", s["reason"]) if t.strip())),
+                })
+        if _codes(closed) - {i["code"] for i in items if i["kind"] == "attribution"}:
+            if sources["news"]["status"] == "ok":
+                sources["news"]["status"] = "partial"
+    else:
+        sources["news"] = {"status": "skipped" if sources["closed"]["status"] != "ok" else "ok", "count": 0}
+
+    themes = []
+    if day == now.date():
+        themes = _fetch(sources, day, "themes", lambda: fetch_themes(day, limit=theme_limit),
+                        "themes", _valid_themes)
+        if get_market_now("cn").date() != day:
+            themes = []
+            sources["themes"] = {"status": "unavailable", "error": "date_changed"}
+    else:
+        sources["themes"] = {"status": "no_historical_membership"}
+    if not themes and not any(sources[k]["status"] == "ok" for k in ("closed", "broken")):
+        raise RuntimeError("No verified closing data to archive")
+    return repo.save(database, day, get_market_now("cn"), sources, stocks, themes, items)

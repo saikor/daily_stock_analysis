@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{ report.trade_date }} · 涨停复盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f7;font:14px/1.65 "Microsoft YaHei",system-ui,sans-serif;color:#193245;font-variant-numeric:tabular-nums}
+header{background:#102d3d;color:white;padding:15px 0}.wrap{width:min(1480px,95%);margin:auto}
+.line,.tabs,.tools,.badge-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.line{justify-content:space-between}
+h1,h2,h3,p,ul{margin:0}h1{font-size:21px}h2{font-size:17px}h3{font-size:14px}
+header small{color:#a8cbda;font-weight:400;margin-left:10px}header a{color:white}
+a{color:#007769;text-underline-offset:3px}p,small,.muted{color:#607583}small{font-size:12px}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid #d6e0e6;padding:6px 11px;border-radius:7px;max-width:100%}
+button,summary,select,tr[data-code]{cursor:pointer}button:hover,tr[data-code]:hover{background:#f1faf7}
+button[aria-pressed=true]{color:#006e61;border-color:#34a78e;background:#e7f7f1;font-weight:bold}
+header select{color:#1e3949;font-size:13px}button:focus-visible,a:focus-visible{outline:2px solid #168b79}
+.panel{background:white;border:1px solid #e0e7eb;border-radius:12px;min-width:0}
+.sub{margin:17px auto 14px}.pill,.tag{border-radius:6px;padding:3px 8px;font-size:12px;background:#e3f5ef;color:#006d61;display:inline-block}
+.warn{color:#945708;background:#fff2dc}.stats{display:grid;grid-template-columns:repeat(5,1fr);padding:16px 0}
+.stats>div{padding:0 22px;border-left:1px solid #e4e9ed}.stats>div:first-child{border:0}.stats b{display:block;font-size:26px}
+.red{color:#c4423a}.green{color:#007565}.stats span{font-size:12px;color:#607583}
+.content{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(355px,1fr);gap:15px;margin-top:15px;align-items:start}
+.pad{padding:16px 19px}.tools{margin-top:11px}.tools>*{font-size:13px}.tools input{flex:1;min-width:150px}
+.scroller{overflow:auto;max-height:70vh}table{border-collapse:collapse;text-align:left;width:100%;font-size:13px}
+td,th{padding:10px 9px;border-bottom:1px solid #e8eef0}td:first-child,th:first-child{padding-left:18px}
+th{position:sticky;top:0;background:#f4f7f9;color:#627683;font-weight:500;white-space:nowrap;z-index:1}
+td:not(:last-child){white-space:nowrap}td:first-child small{display:block}
+td button{border:none;padding:0;font-weight:bold;background:transparent}td:last-child{min-width:160px;max-width:310px;overflow-wrap:anywhere}
+tr.chosen{background:#eaf8f3;box-shadow:inset 3px 0 #008572}.foot{padding:10px 18px;font-size:12px}
+#info{position:sticky;top:10px;overflow:auto;max-height:93vh}#info h2{font-size:21px}
+#info section{margin-top:15px;padding-top:14px;border-top:1px solid #e0e7eb}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:15px;padding:12px;background:#f5f8fa;border-radius:9px}
+.facts b{display:block;font-size:15px}#info p,li{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+ul{list-style:none;padding:0}li{border-left:3px solid #d3e4ea;padding-left:10px;margin:13px 0}
+li:first-child{margin-top:8px}li small{display:block;line-height:1.8}.badge-row{margin:8px 0}
+details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;margin-top:6px}
+#members{margin-top:12px}#members div{display:flex;flex-wrap:wrap;gap:5px;max-height:240px;overflow:auto;padding-top:10px}
+#members span{font-size:12px;padding:4px;background:#f2f6fa}footer{padding:18px 0 30px;color:#617887;font-size:12px}
+@media(max-width:1040px){.content{grid-template-columns:1fr}#info{position:static;max-height:none}.scroller{max-height:55vh}}
+@media(max-width:700px){.wrap{width:94%}.stats{grid-template-columns:repeat(3,1fr);row-gap:10px}.stats>div{padding:0 10px}.stats b{font-size:20px}.stats span{display:none}header small{display:none}.pad{padding:13px}h1{font-size:18px}.sub{font-size:12px}.tools select{width:100%}td,th{padding:8px}.facts b{font-size:14px}.line{gap:6px}.tabs button{font-size:12px}.scroller{max-height:48vh}}
+.history{margin-top:14px;padding:12px 18px 10px}.history small{font-size:12px;color:#536d7e}.history b{font-size:14px}
+.bars{display:flex;align-items:stretch;gap:5px;overflow-x:auto;margin-top:8px}
+.day{min-width:70px;flex:1;text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:4px;color:#365568;font-size:12px;border-radius:5px;padding:6px}
+.day:hover,.day[aria-current]{background:#eef6f8}.bar{display:flex;gap:3px;height:38px;align-items:flex-end}
+.bar i{width:16px;border-radius:3px 3px 0 0;background:#ca5047}.bar i+i{background:#758da7}
+.legend span:first-child{color:#bd4037}.legend span:last-child{color:#5b7590}.day span{font-weight:600}
+#origin{display:flex;align-items:center;gap:12px;max-width:100%;flex-wrap:wrap}#origin a{font-size:13px}
+{% include "board_insights.css" %}
+</style>
+</head>
+<body>
+<header><div class="wrap line"><h1>涨停复盘 <small>沪深市场 · 盘后档案</small></h1>
+<div id="origin">
+{% if offline %}<a href="index.html">最新档案</a>{% endif %}
+{% if versions %}
+<select id="days" aria-label="切换交易日与采集版本">
+{% for v in versions %}
+<option value="{% if offline %}{{ v.trade_date }}-{{ v.id }}.html{% else %}?run_id={{ v.id }}{% endif %}" {% if v.id==report.id %}selected{% endif %}>{{ v.trade_date }}　{{ v.observed_at[11:19] }}　#{{ v.id }} {% if v.is_backfill %}补采{% elif v.quality != "complete" %}部分{% endif %}</option>
+{% endfor %}
+</select>
+{% endif %}</div>
+</div></header>
+<main class="wrap">
+<div class="line sub">
+<div><b>{{ report.trade_date }}</b>　上海时间 {{ report.observed_at[:19]|replace("T"," ") }} 采集 · 版本 #{{ report.id }}</div>
+{% if report.is_backfill %}<span class="pill warn">历史补采 · 无当日成分存档</span>
+{% elif report.quality == "complete" %}<span class="pill">股票池与证据已采集</span>{% else %}<span class="pill warn">部分数据缺失 · 见下方来源</span>{% endif %}
+</div>
+<div id="stats" class="panel stats"></div>
+{% if recent|length > 1 %}
+<section class="panel history">
+<div class="line"><b>近 {{ recent|length }} 个存档日　<small class="legend"><span>■ 涨停</span> ／ <span>■ 未封</span></small></b><small>点击切换日期 · 含事后补采，各来源覆盖可能不同</small></div>
+<div class="bars">
+{% for v in recent %}
+<a class="day" {% if v.id==report.id %}aria-current="date"{% endif %}
+ href="{% if offline %}{{ v.trade_date }}-{{ v.id }}.html{% else %}?run_id={{ v.id }}{% endif %}"
+ title="{{ v.trade_date }} · 第 {{ v.id }} 版">
+ <span>{{ v.closed if v.closed is not none else '—' }} / {{ v.broken if v.broken is not none else '—' }}</span>
+ <div class="bar"><i style="height:{{ 100*(v.closed or 0)/peak }}%"></i><i style="height:{{ 100*(v.broken or 0)/peak }}%"></i></div>
+ {{ v.trade_date[5:] }}
+</a>
+{% endfor %}
+</div></section>
+{% endif %}
+<section id="rotation" class="panel pad" aria-label="题材联动">
+<div class="line">
+ <div class="tabs"><h2>题材联动</h2>
+ <button data-kind="r">涨停归因</button><button data-kind="m">概念成分</button></div>
+ <select id="lens" aria-label="选择观察题材"></select>
+</div>
+<div id="quick"></div>
+<div id="focus"></div>
+<details id="practice" class="rules" hidden>
+<summary>推荐复盘练习 · 两只股票并排看</summary>
+<div id="questions" class="badge-row"></div>
+<div id="lesson"></div>
+</details>
+<details class="rules"><summary>如何看这些标签和候选</summary>
+<p>每根柱子表示交易日内收盘涨停的不同股票数。归因只按完整关键词匹配，成分采用当日采集的名单。缺档、归因不全或成分不足时留空。未入池表示两个池中都没有这只股票，不能推断它的涨跌。</p>
+<p>前两日各至多 1 只、今日至少 3 只记为启动观察。较昨日多至少 2 只且达到 3 只记为扩散。昨日至少 3 只且今日减半或更少记为退潮观察。仅描述样本变化，不预测后市。</p>
+<p>仅在名单完整且可核对收盘涨幅档位时比较。按参考昨收核算 10% 和 20% 两档，分档取最高、至少二板且有两只同档股票首封更晚，记为龙头候选。并列时不派生补涨。唯一前排昨日也封住，后来者今日首板、截至昨日的五日涨幅落后至少 10 个百分点，才记为补涨候选。缺昨收或价格不可比时跳过。</p>
+<p>所有候选都用于盘后练习。行情按成交价格分档，未逐股核验交易所限价、特殊状态和可成交性。分析会使用后来补采的历史记录，不能当作当时已知的信号。</p>
+<p id="coverage"></p>
+</details>
+</section>
+<div class="content">
+<div class="panel">
+<div class="pad">
+<div class="line"><h2>封板与开板记录</h2><div class="tabs" id="pool"></div></div>
+<div class="tools">
+<input id="search" type="search" autocomplete="off" placeholder="股票、代码、行业或归因" aria-label="搜索股票、行业或归因">
+<select id="theme" aria-label="按成分或归因筛选"><option value="">全部题材</option></select>
+<select id="ladder" aria-label="按板数筛选"><option value="">所有板数</option></select>
+<button id="reset">重置</button>
+</div>
+<details id="members" hidden><summary></summary><div></div></details>
+</div>
+<div class="scroller"><table><thead><tr><th>股票</th><th>连板</th><th>首封</th><th>开板</th><th>归因或所属行业</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="foot" id="count"></p>
+</div>
+<aside class="panel pad" id="info"></aside>
+</div>
+<details class="panel pad" id="sources"><summary>采集范围、来源与缺口</summary><div id="trace"></div>
+<p>采用当日数据商股票池口径。沪深规则组、特殊状态和各来源的范围可能不同。未核验的空值显示为“—”。开板次数按事件计，炸板率按触板后收盘未封的股票数除以触板总数计算。不同来源的两个池不合算炸板率。</p>
+<p>题材成分为采集时观察到的名单，榜单按涨幅限量采集。代表股收盘价只用于核对当日行情。未匹配不表示不属于其他题材。归因标签来自同花顺，与成分名单分开。归因的原始发布时间未知，首次发现只代表本库首次采到该条记录。</p>
+</details>
+<footer>个人学习与复盘 · 当日股票池和证据按所选版本展示，跨日对照和日线可含事后补采。公告展示时间不等于事件发生时间。行情记录不代表可成交。</footer>
+</main>
+<script id="archive" type="application/json">{{ report | tojson }}</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($("archive").textContent);
+const h=x=>String(x??"—").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const sourceName=x=>({eastmoney:"东方财富",tencent:"腾讯行情",sina:"新浪行情",ths:"同花顺",sina_concept:"新浪概念榜"})[x]||x;
+const when=t=>t?t.slice(0,19).replace("T"," "):"未提供";
+const amount=x=>x==null?"—":x>=1e8?(x/1e8).toFixed(2)+" 亿":(x/1e4).toFixed(1)+" 万";
+const link=(url,label)=>/^https?:\/\//i.test(url)?'<a target="_blank" rel="noopener noreferrer" href="'+h(url)+'">'+h(label)+'</a>':h(label);
+const poolLabel={all:"全部",closed:"收盘涨停",broken:"炸板未封"};
+let pool="all",active="";
+const subjects=data.themes.sort((a,b)=>b.change_pct-a.change_pct);
+const itemMap=new Map();
+for(const i of data.items){if(!itemMap.has(i.code))itemMap.set(i.code,[]);itemMap.get(i.code).push(i)}
+const reasonGroups=new Map();
+for(const s of data.stocks){
+ s.items=itemMap.get(s.code)||[];
+ s.reasonItem=s.items.find(i=>i.kind==="attribution");
+ s.tags=s.pool==="closed"?[...new Set(s.items.filter(i=>i.kind==="attribution").flatMap(i=>i.themes||[]))]:[];
+ s.concepts=subjects.filter(t=>t.members.some(m=>m.code===s.code));
+ for(const tag of s.tags)reasonGroups.set(tag,(reasonGroups.get(tag)||0)+1);
+}
+data.stocks.sort((a,b)=>Number(b.pool==="closed")-Number(a.pool==="closed")||(b.streak||0)-(a.streak||0)||(a.first_seal||"99").localeCompare(b.first_seal||"99")||a.code.localeCompare(b.code));
+const comparable=data.closed!=null&&data.broken!=null&&data.sources.closed.source===data.sources.broken.source;
+const stats=[["收盘涨停",data.closed,sourceName(data.sources.closed.source)],["炸板未封",data.broken,sourceName(data.sources.broken.source)],
+["炸板率",comparable&&data.stocks.length?(100*data.broken/data.stocks.length).toFixed(1)+"%":"—",comparable?"共 "+data.stocks.length+" 只触板":"口径不可比"],
+["有归因的涨停股",data.attributed_count,"另有 "+data.items.filter(i=>i.kind==="announcement").length+" 条公告"],
+["已采题材",data.is_backfill||data.sources.themes.status==="unavailable"?"—":data.theme_count,data.is_backfill?"历史成分未知":data.member_count+" 条成分关系"]];
+$("stats").innerHTML=stats.map(([k,v,n])=>'<div><small>'+k+'</small><b>'+h(v)+'</b><span>'+h(n)+'</span></div>').join("");
+function group(label,entries){
+ if(!entries.length)return;
+ const g=document.createElement("optgroup");g.label=label;
+ for(const [key,caption] of entries)g.append(new Option(caption,key));$("theme").append(g);
+}
+group("实际采集的概念成分",subjects.map(t=>["m"+t.id,t.name+" · "+t.members.length+" 只"+(t.complete?"":"（不全）")]));
+group("归因关键词 · 非成分名单",[...reasonGroups].sort((a,b)=>b[1]-a[1]).map(([t,n])=>["r"+t,t+" · "+n+" 只"]));
+{% include "board_insights.js" %}
+for(const n of [...new Set(data.stocks.map(s=>s.streak).filter(Boolean))].sort((a,b)=>a-b))$("ladder").append(new Option(n+" 板",n));
+function pick(s){
+ $("info").scrollTop=0;
+ if(!s){$("info").innerHTML="<h2>暂无匹配记录</h2><p>试试重置筛选条件，或查看已采题材的完整成分列表。</p>";return}
+ active=s.code;
+ const facts=[["首封",s.first_seal],["末封",s.last_seal],["开板次数",s.break_count],["成交额",amount(s.amount_yuan)],["封单金额",amount(s.seal_yuan)],["换手率",s.turnover_pct==null?"—":s.turnover_pct.toFixed(2)+"%"]];
+ const source=s.reasonItem;
+ const others=s.items.filter(i=>i.kind!=="attribution");
+ const tag=(value,text)=>'<button class="tag" data-choice="'+h(value)+'">'+h(text)+'</button>';
+ $("info").innerHTML='<div class="line"><h2>'+h(s.name)+'</h2><b class="red">'+(s.price_fen==null?"—":(s.price_fen/100).toFixed(2)+" 元")+'</b></div>'+
+ '<p>'+h(s.code)+' · '+h(s.industry||"行业未提供")+' · '+poolLabel[s.pool]+(s.streak?' · '+s.streak+' 板':'')+'</p>'+
+ '<div class="facts">'+facts.map(([k,v])=>'<div><small>'+k+'</small><b>'+h(v)+'</b></div>').join("")+'</div>'+
+ stockInsights(s)+
+ '<section><h3>为何涨停 <small>　供应商归因</small></h3>'+(source?
+ '<p>'+h(source.summary)+'</p><div class="badge-row">'+s.tags.map(t=>tag("r"+t,t+" · "+reasonGroups.get(t))).join("")+'</div>'+
+ '<small>'+link(source.url,sourceName(source.source))+' · 发布时间'+when(source.published_at)+'<br>本库首次发现 '+when(source.first_seen_at)+'</small>':
+ '<p>'+(s.pool==="broken"?"收盘未封，不套用涨停原因。":"未获取明确归因，待核实。")+'</p>')+'</section>'+
+ '<section><h3>所属题材 <small>　按已采成分</small></h3><div class="badge-row">'+(s.concepts.map(t=>tag("m"+t.id,t.name)).join("")||
+ '<p>'+(data.is_backfill?"历史成分未核验，不使用今日名单。":"在已采范围内未匹配。")+'</p>')+'</div></section>'+
+ '<section><h3>相关公告与消息 · '+others.length+'</h3><ul>'+others.map(i=>'<li>'+link(i.url,i.title)+'<small>'+h(i.source)+'　展示 '+when(i.published_at)+'<br>本库首次发现 '+when(i.first_seen_at)+'</small></li>').join("")+
+ '</ul><p>'+(others.length?"仅作核查线索，不直接视为涨停原因。":"未匹配到当日展示的公告。")+'</p></section>';
+}
+function draw(){
+ const q=$("search").value.trim().toLowerCase(),key=$("theme").value,n=$("ladder").value;
+ const board=subjects.find(t=>"m"+t.id===key);
+ if(key)focusKey=key;
+ drawRotation();
+ if(!board)$("members").open=false;
+ $("members").hidden=!board;
+ if(board){
+   $("members").querySelector("summary").textContent=board.name+" · 成分 "+board.members.length+" / "+(board.expected??"未知")+"　"+(board.complete?"查看名单":"部分缺失");
+   $("members").querySelector("div").innerHTML=board.members.map(m=>'<span>'+h(m.name)+" "+h(m.code)+'</span>').join("");
+ }
+ const list=data.stocks.filter(s=>(pool==="all"||s.pool===pool)&&(!n||s.streak===Number(n))&&(!key||(board?s.concepts.includes(board):s.tags.includes(key.slice(1))))&&
+ [s.code,s.name,s.industry,s.reasonItem?.summary,...s.concepts.map(t=>t.name)].join(" ").toLowerCase().includes(q));
+ $("pool").innerHTML=Object.entries(poolLabel).map(([k,v])=>'<button data-pool="'+k+'" aria-pressed="'+(pool===k)+'">'+v+'</button>').join("");
+ pick(list.find(s=>s.code===active)||list[0]);
+ $("rows").innerHTML=list.map(s=>'<tr data-code="'+s.code+'" class="'+(active===s.code?"chosen":"")+'"><td><button>'+h(s.name)+'</button><small>'+s.code+'</small></td><td class="'+(s.pool==="closed"?"red":"green")+'">'+(s.pool==="closed"?(s.streak?s.streak+" 板":"未知"):"未封")+'</td><td>'+h(s.first_seal)+'</td><td>'+h(s.break_count)+'</td><td>'+h(s.reasonItem?.summary||s.industry||"—")+'</td></tr>').join("")||'<tr><td colspan="5">没有匹配的触板记录</td></tr>';
+ $("count").textContent="显示 "+list.length+" / "+data.stocks.length+" 只 · 连板数为数据商口径，未知板数不推算。无归因时末列展示所属行业。";
+}
+$("trace").innerHTML=Object.entries(data.sources).map(([k,v])=>'<p><b>'+({closed:"涨停池",broken:"炸板池",themes:"成分",news:"消息"})[k]+'</b>　'+h(sourceName(v.source))+"　"+h(({ok:"已采集",partial:"部分缺失",no_historical_membership:"未补采历史成分",unavailable:"不可用",conflict:"数据冲突",skipped:"未采集"})[v.status])+"　"+when(v.observed_at)+" "+h(v.error||(v.errors||[]).join(" / "))+'</p>').join("");
+document.addEventListener("click",e=>{
+ const t=e.target.closest("[data-code],[data-choice],[data-pool],[data-drill],[data-kind],[data-focus],[data-exercise]");if(!t)return;
+ if(t.dataset.exercise){showExercise(Number(t.dataset.exercise));return}
+ if(t.dataset.drill){drill(t.dataset.drill);return}
+ if(t.dataset.kind){changeFocus(insights.groups.find(g=>g.key.startsWith(t.dataset.kind))?.key);return}
+ if(t.dataset.focus){changeFocus(t.dataset.focus);return}
+ if(t.dataset.code){active=t.dataset.code;pick(data.stocks.find(s=>s.code===active));document.querySelectorAll("tr[data-code]").forEach(r=>r.classList.toggle("chosen",r.dataset.code===active));if(innerWidth<=1040)$("info").scrollIntoView();return}
+ if(t.dataset.choice){$("theme").value=t.dataset.choice;$("search").value="";$("ladder").value="";pool="all";focusKey=t.dataset.choice}
+ if(t.dataset.pool)pool=t.dataset.pool;draw();
+});
+$("days")?.addEventListener("change",e=>location.assign(e.target.value));
+$("search").oninput=draw;$("theme").onchange=draw;$("ladder").onchange=draw;
+$("reset").onclick=()=>{pool="all";$("theme").value=$("search").value=$("ladder").value="";draw()};
+draw();
+</script>
+</body>
+</html>

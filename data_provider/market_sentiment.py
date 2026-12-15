@@ -31,6 +31,17 @@ class LimitPool:
 
 def fetch_limit_pool(kind: str, trade_date: date, *, corroborate_for: date | None = None) -> LimitPool:
     """Read a full pool, with an optional historical response used for corroboration only."""
+    summary, _ = _read_limit_pool(kind, trade_date, corroborate_for=corroborate_for)
+    return summary
+
+
+def fetch_limit_pool_rows(kind: str, trade_date: date) -> list[dict]:
+    """Return the complete, checked rows. A corroboration-only date is never eligible for archival."""
+    _, rows = _read_limit_pool(kind, trade_date, corroborate_for=None)
+    return rows
+
+
+def _read_limit_pool(kind: str, trade_date: date, *, corroborate_for: date | None) -> tuple[LimitPool, list[dict]]:
     endpoint, order, board_field, capacity = _POOLS[kind]
     day = trade_date.strftime("%Y%m%d")
     params = {
@@ -72,4 +83,4 @@ def fetch_limit_pool(kind: str, trade_date: date, *, corroborate_for: date | Non
         if board_field and (type(board) is not int or board < 1):
             raise LimitPoolUnavailable(f"{kind} pool contains an invalid streak")
         pool[code] = board
-    return LimitPool(pool, response_date)
+    return LimitPool(pool, response_date), rows
