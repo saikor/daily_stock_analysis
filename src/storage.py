@@ -491,6 +491,36 @@ class BoardArchiveLink(Base):
     fingerprint = Column(String(64), ForeignKey("board_archive_evidence.fingerprint"), primary_key=True)
 
 
+class BoardPracticeAttempt(Base):
+    """A saved, immutable hypothesis. The personal debrief is separate from the original call."""
+
+    __tablename__ = "board_practice_attempts"
+    id = Column(Integer, primary_key=True)
+    request_id = Column(String(64), nullable=False, unique=True)
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), nullable=False)
+    trade_date = Column(Date, nullable=False)
+    next_date = Column(Date, nullable=False, index=True)
+    code = Column(String(6), nullable=False)
+    mode = Column(String(12), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    decision = Column(Text, nullable=False)
+    snapshot = Column(Text, nullable=False)
+    tag = Column(String(24), nullable=False, default="")
+    note = Column(Text, nullable=False, default="")
+    reviewed_at = Column(DateTime)
+    __table_args__ = (Index("ix_board_practice_day_code", "trade_date", "code"),)
+
+
+class BoardPracticeOutcome(Base):
+    """Record the exact next-session version used on the first successful reveal."""
+
+    __tablename__ = "board_practice_outcomes"
+    attempt_id = Column(Integer, ForeignKey("board_practice_attempts.id"), primary_key=True)
+    run_id = Column(Integer, ForeignKey("board_archive_runs.id"), nullable=False)
+    revealed_at = Column(DateTime, nullable=False)
+    result = Column(Text, nullable=False)
+
+
 class BacktestResult(Base):
     """单条分析记录的回测结果。"""
 

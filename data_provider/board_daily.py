@@ -157,8 +157,10 @@ def _sina(symbol: str, day: date, count: int) -> tuple[str, list[dict]]:
     return f"{endpoint}?{urlencode(params)}", rows[-count:]
 
 
-def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False) -> dict:
-    """Fetch up to count unadjusted trading bars ending on day, from a single provider."""
+def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False, require_symbol=False) -> dict:
+    """Fetch unadjusted bars from one provider, optionally requiring a verified symbol in its response."""
+    if sina_only and require_symbol:
+        raise ValueError("sina_only and require_symbol are mutually exclusive")
     if not isinstance(code, str) or not re.fullmatch(r"(?:00|30|60|68)[0-9]{4}", code):
         raise ValueError("Expected a six-digit Shanghai or Shenzhen equity code")
     if type(count) is not int or not 1 <= count <= 250:
@@ -168,7 +170,9 @@ def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False) -> di
             or (day == now.date() and now.time() < time(15, 30))):
         raise ValueError("Expected a completed trading day")
     symbol = _to_tencent_symbol(code)
-    loaders = (("sina", _sina),) if sina_only else (("eastmoney", _eastmoney), ("tencent", _tencent), ("sina", _sina))
+    loaders = [] if sina_only else [("eastmoney", _eastmoney), ("tencent", _tencent)]
+    if not require_symbol:
+        loaders.append(("sina", _sina))
     for source, loader in loaders:
         try:
             url, rows = loader(symbol, day, count)

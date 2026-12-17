@@ -85,7 +85,8 @@ def _fetch(sources, day, key, loader, field, validate):
     except Exception as exc:
         # Each independent source is a fault boundary. Only the exception class enters the report.
         logger.warning("Board archive %s unavailable on %s (%s)", key, day, type(exc).__name__)
-        sources[key] = {"status": "unavailable", "error": type(exc).__name__}
+        sources[key] = {"status": "unavailable", "error": type(exc).__name__,
+                        "observed_at": get_market_now("cn").isoformat()}
         return []
 
 

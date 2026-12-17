@@ -14,7 +14,7 @@ from src import board_review
 from src.repositories import board_archive as repo
 from src.services import board_archive as archive
 from src.services.board_report import export
-from src.storage import Base, BoardArchiveBar
+from src.storage import Base, BoardArchiveBar, BoardPracticeAttempt, BoardPracticeOutcome
 
 TODAY = date(2026, 12, 15)
 NOW = datetime.fromisoformat("2026-12-15T16:40:00+08:00")
@@ -24,7 +24,8 @@ NOW = datetime.fromisoformat("2026-12-15T16:40:00+08:00")
 def db(tmp_path):
     db = create_engine(f"sqlite:///{tmp_path / 'archive.sqlite'}")
     Base.metadata.create_all(db, tables=[m.__table__ for m in (
-        repo.Run, repo.Stock, repo.Member, repo.Theme, repo.Evidence, repo.Link, BoardArchiveBar)])
+        repo.Run, repo.Stock, repo.Member, repo.Theme, repo.Evidence, repo.Link, BoardArchiveBar,
+        BoardPracticeAttempt, BoardPracticeOutcome)])
     try:
         yield SimpleNamespace(session_scope=sessionmaker(bind=db).begin)
     finally:
@@ -181,3 +182,22 @@ def test_cli_closed_day_uses_no_network_and_repeat_export(db, providers, monkeyp
     monkeypatch.setattr(board_review, "fill_prices", lambda *a, **kw: pytest.fail("unexpected price fetch"))
     assert board_review.main(args + ["--export-only"]) == 0
     assert (tmp_path / "index.html").exists()
+
+
+@pytest.mark.parametrize("flags,stopped,expected", [
+    (["--skip-prices"], False, 0), (["--price-source", "sina"], False, 0),
+    ([], True, 0), ([], False, 1),
+])
+def test_cli_limits_practice_quotes_to_automatic_uninterrupted_runs(
+        db, providers, monkeypatch, tmp_path, flags, stopped, expected):
+    monkeypatch.setattr(board_review.DatabaseManager, "get_instance", lambda: db)
+    monkeypatch.setattr(board_review, "fill_prices", lambda *a, **kw: {"failed": int(stopped), "stopped": stopped})
+    calls = []
+
+    def followup(database, days):
+        calls.append(days)
+        return {"requested": 0, "failed": 0}
+
+    monkeypatch.setattr(board_review, "fill_followups", followup)
+    assert board_review.main(["--date", str(TODAY), "--output", str(tmp_path), *flags]) == int(stopped)
+    assert calls == [[TODAY]] * expected

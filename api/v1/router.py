@@ -19,6 +19,7 @@ from api.v1.endpoints import (
     analysis,
     auth,
     backtest,
+    board_practice,
     board_review,
     data,
     decision_signals,
@@ -111,6 +112,12 @@ router.include_router(
     market_sentiment.router,
     prefix="/market-sentiment",
     tags=["Market Sentiment"],
+)
+
+router.include_router(
+    board_practice.router,
+    prefix="/board-practice",
+    tags=["Board Practice"],
 )
 
 router.include_router(

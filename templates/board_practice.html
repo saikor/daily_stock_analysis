@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>打板练习本 · 盘后复盘</title>
+<style>{% include "board_practice.css" %}</style>
+</head>
+<body>
+<header><div class="wrap header">
+  <h1><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>打板练习本</h1>
+  <nav aria-label="练习本导航"><button data-tab="write" aria-current="page">写判断</button><button data-tab="log">我的记录</button><button data-tab="stats">复盘统计</button></nav>
+  <a id="back" href="../board-review/report">返回复盘 ↗</a>
+</div></header>
+<main class="wrap">
+<div id="message" role="status" aria-live="polite" hidden></div>
+<section id="write">
+ <div class="toolbar">
+   <div class="flow"><label for="day">复盘日</label><select id="day" aria-label="复盘日与采集版本"></select><span id="mode" class="badge"></span></div>
+   <p id="cutoff"></p>
+ </div>
+ <div id="intro" hidden class="panel empty"></div>
+ <div id="work" class="layout" hidden>
+   <aside class="panel picker">
+     <div class="between"><h2>选一只练习</h2><small id="size"></small></div>
+     <div class="flow filters">
+       <input id="search" type="search" placeholder="名称、代码或题材" aria-label="搜索盘后练习样本">
+       <select id="scope" aria-label="样本范围"><option value="all">全部涨停</option><option value="multi">连板</option><option value="one">首板</option><option value="selected">规则候选</option></select>
+     </div>
+     <div id="list"></div>
+   </aside>
+   <div class="panel" id="facts"></div>
+   <section class="panel plan" id="decision">
+     <h2>我的判断</h2><p id="prompt"></p>
+     <form id="form">
+       <fieldset class="calls">
+         <legend>选择对次日晋级的判断</legend>
+         <label><input type="radio" name="call" value="yes" required><span>会晋级</span></label>
+         <label><input type="radio" name="call" value="no"><span>不晋级</span></label>
+         <label><input type="radio" name="call" value="skip"><span>放弃观察</span></label>
+       </fieldset>
+       <label for="role">你认为它处于什么位置</label>
+       <select id="role" name="role"><option>未确定</option><option>龙头</option><option>补涨</option><option>前排</option><option>跟随</option><option>其他</option></select>
+       <label id="reasonLabel" for="reason">判断依据</label>
+       <textarea id="reason" name="reason" rows="3" maxlength="500" required placeholder="结合首封顺序、同题材表现和量能写下理由"></textarea>
+       <div id="conditions">
+        <label for="watch">明天要观察什么</label>
+        <textarea id="watch" name="watch" rows="2" maxlength="300" required placeholder="例如，昨天的同题材前排能否继续封住"></textarea>
+        <label for="invalidation">什么情况会推翻判断</label>
+        <textarea id="invalidation" name="invalidation" rows="2" maxlength="300" required placeholder="写一个可以在次日复核的现象"></textarea>
+       </div>
+       <button type="submit" id="save" class="primary wide">保存并锁定判断</button>
+       <small id="saveHint">按首次判断统计。重做另存，原判断保留。</small>
+     </form>
+   </section>
+ </div>
+</section>
+<section id="log" hidden>
+ <div class="toolbar"><h2>我的练习记录</h2><div class="flow">
+   <select id="logFilter" aria-label="记录筛选"><option value="">全部记录</option><option value="pending">待揭晓</option><option value="wrong">判断有误</option><option value="unknown">不可判定</option><option value="skip">主动放弃</option></select>
+   <button id="refresh">刷新记录</button>
+ </div></div>
+ <div class="loggrid"><div class="panel" id="records"></div><section id="entry" class="panel"></section></div>
+</section>
+<section id="stats" hidden>
+ <div class="toolbar"><h2>复盘统计</h2><a class="button" href="./export" download="board-practice.json">导出脱敏 JSON ↓</a></div>
+ <div id="numbers"></div>
+ <section class="panel">
+   <div class="between"><h2>分组核对</h2><select id="group" aria-label="分组维度">
+    <option value="theme">题材或归因</option><option value="streak">连板高度</option><option value="role">个人角色判断</option>
+    <option value="acceleration">加速类型</option><option value="market">市场涨停家数</option><option value="tag">复盘标签</option>
+   </select></div><div id="table"></div>
+ </section>
+ <p>同一交易日同一股票只计第一次保存的判断。重做单列。待揭晓、主动放弃与不可判定均不计入判断对错。仅统计个人判断，规则候选不代表成交机会。</p>
+ <p>导出保留交易日、股票、角色、判断、复盘标签和结果，省略自由文本、保存时刻与卡片。请自行保管。</p>
+</section>
+<footer>个人练习 · 仅验证次日收盘晋级，观察与失效条件需自行核对。成交情况未知，不计算模拟收益。时间均为上海时间。</footer>
+</main>
+<script>{% include "board_practice.js" %}</script>
+</body>
+</html>

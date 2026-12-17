@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from src.repositories import board_archive as repo
 from src.services.market_sentiment import SentimentCalendarUnavailable, trading_sessions
+from src.services.board_quality import overview
 
 
 def _snapshot(run):
@@ -218,7 +219,8 @@ def analyze(runs, quotes, sessions):
     groups = [_group(k, n, snapshots, series, sessions) for k, n in names.items()]
     groups.sort(key=lambda g: (-(g["counts"][-1] or 0), -len(g["yesterday"]), g["name"]))
     return {"version": 1, "dates": dates, "run_ids": [s["id"] if s else None for s in snapshots],
-            "mixed_sources": len({s["source"] for s in snapshots if s}) > 1, "groups": groups, "stocks": series}
+            "mixed_sources": len({s["source"] for s in snapshots if s}) > 1, "groups": groups, "stocks": series,
+            "quality_overview": overview(runs[-1], series, dates, runs)}
 
 
 def build(session, current):

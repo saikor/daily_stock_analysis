@@ -53,6 +53,8 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 <body>
 <header><div class="wrap line"><h1>涨停复盘 <small>沪深市场 · 盘后档案</small></h1>
 <div id="origin">
+{% if offline %}<a id="book-link" href="http://127.0.0.1:8765/api/v1/board-practice/book?run_id={{ report.id }}" title="先运行 scripts/board_practice.cmd">打板练习本 ↗</a>
+{% else %}<a id="book-link" href="../board-practice/book?run_id={{ report.id }}">打板练习本 ↗</a>{% endif %}
 {% if offline %}<a href="index.html">最新档案</a>{% endif %}
 {% if versions %}
 <select id="days" aria-label="切换交易日与采集版本">
@@ -69,6 +71,33 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% elif report.quality == "complete" %}<span class="pill">股票池与证据已采集</span>{% else %}<span class="pill warn">部分数据缺失 · 见下方来源</span>{% endif %}
 </div>
 <div id="stats" class="panel stats"></div>
+{% set q = report.insights.quality_overview %}
+<section id="quality" class="panel pad" aria-label="数据质量概览" style="margin-top:14px">
+<div class="line"><h2>数据质量概览</h2><a href="#sources">查看来源与缺口</a></div>
+<p>所选日期 {{ report.trade_date }} · 版本 #{{ report.id }}。统计基于已保存的 {{ q.stocks }} 只触板股，未匹配不代表不属于其他题材。</p>
+<div class="badge-row" style="margin:10px 0">
+<span class="pill{% if not q.pools_verified %} warn{% endif %}">股票池 {{ '已核验' if q.pools_verified else '部分缺失或冲突' }}</span>
+{% if q.mixed_pool_sources %}<span class="pill warn">两池来源不同 · 不合算炸板率</span>{% endif %}
+<span class="pill{% if q.theme_total is none or q.theme_matched < q.theme_total %} warn{% endif %}">完整概念名单匹配 {{ q.theme_matched ~ '/' ~ q.theme_total if q.theme_total is not none else '未知' }}</span>
+<span class="pill{% if q.closed_total is none or q.attributed < q.closed_total %} warn{% endif %}">涨停归因 {{ q.attributed }}/{{ q.closed_total if q.closed_total is not none else '未知' }}</span>
+<span class="pill{% if q.price_missing or q.price_mismatch %} warn{% endif %}">当日日线一致 {{ q.price_ok }}/{{ q.stocks }} · 缺失 {{ q.price_missing }} · 冲突 {{ q.price_mismatch }}</span>
+<span class="pill{% if q.references < q.stocks %} warn{% endif %}">参考昨收 {{ q.references }}/{{ q.stocks }}</span>
+</div>
+<details><summary>关键字段与近 {{ q.history|length }} 个交易日覆盖</summary>
+<p>{% for f in q.fields %}{{ f.label }}缺失 {{ f.missing }}/{{ f.total }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<p>近 {{ q.window_days }} 个交易日，当前股票名单的可用日线缺口共 {{ q.window_missing }} 个股票日。冲突图表视为不可用，缺口可能包含停牌或上市前日期，不等同于接口失败。</p>
+{% if q.price_issues %}<p>当日日线待核对{% for s in q.price_issues %}<br>{{ s.code }} {{ s.name or '' }} · {{ s.reason }}{% endfor %}</p>{% endif %}
+<p>公告与消息 {{ q.announcements }} 条，其中展示时间未知 {{ q.published_unknown }} 条。归因发布时间未知 {{ q.attribution_time_unknown }} 条。系统首次发现时间见个股详情。</p>
+<div style="overflow:auto"><table><thead><tr><th>交易日 / 版本</th><th>股票池</th><th>完整概念匹配</th><th>涨停归因</th></tr></thead><tbody>
+{% for d in q.history %}<tr><td>{{ d.trade_date }} / {{ '#' ~ d.run_id if d.run_id else '缺档' }}</td>
+<td>{{ ('已核验' if d.pools_verified else '部分缺失') if d.run_id else '未知' }}</td>
+<td>{{ d.theme_matched ~ '/' ~ d.theme_total if d.run_id and d.theme_total is not none else '未知' }}</td>
+<td>{{ d.attributed ~ '/' ~ d.closed_total if d.run_id and d.closed_total is not none else '未知' }}</td></tr>{% endfor %}
+</tbody></table></div>
+</details>
+<small>来源状态属于所选批次，未验证缺失值保留未知。日线与参考昨收按当前本地资料核对，可能包含后续补采。</small>
+</section>
+{% if offline %}<small>练习本需要本机服务。双击项目内的 scripts/board_practice.cmd 启动，盘后浏览仍可直接离线使用。</small>{% endif %}
 {% if recent|length > 1 %}
 <section class="panel history">
 <div class="line"><b>近 {{ recent|length }} 个存档日　<small class="legend"><span>■ 涨停</span> ／ <span>■ 未封</span></small></b><small>点击切换日期 · 含事后补采，各来源覆盖可能不同</small></div>
@@ -123,6 +152,10 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 <aside class="panel pad" id="info"></aside>
 </div>
 <details class="panel pad" id="sources"><summary>采集范围、来源与缺口</summary><div id="trace"></div>
+<div style="overflow:auto"><table><thead><tr><th>数据项</th><th>状态</th><th>来源</th><th>采集时刻（上海）</th><th>条数 / 问题</th></tr></thead><tbody>
+{% for s in q.sources %}<tr><td>{{ s.label }}</td><td>{{ s.status_label }}</td><td>{{ s.source or '未记录' }}</td>
+<td>{{ s.observed_at or '未记录' }}</td><td>{{ s.count if s.count is not none else '未知' }}{% for issue in s.issues %} · {{ issue }}{% endfor %}</td></tr>{% endfor %}
+</tbody></table></div>
 <p>采用当日数据商股票池口径。沪深规则组、特殊状态和各来源的范围可能不同。未核验的空值显示为“—”。开板次数按事件计，炸板率按触板后收盘未封的股票数除以触板总数计算。不同来源的两个池不合算炸板率。</p>
 <p>题材成分为采集时观察到的名单，榜单按涨幅限量采集。代表股收盘价只用于核对当日行情。未匹配不表示不属于其他题材。归因标签来自同花顺，与成分名单分开。归因的原始发布时间未知，首次发现只代表本库首次采到该条记录。</p>
 </details>
@@ -176,6 +209,7 @@ function pick(s){
  const tag=(value,text)=>'<button class="tag" data-choice="'+h(value)+'">'+h(text)+'</button>';
  $("info").innerHTML='<div class="line"><h2>'+h(s.name)+'</h2><b class="red">'+(s.price_fen==null?"—":(s.price_fen/100).toFixed(2)+" 元")+'</b></div>'+
  '<p>'+h(s.code)+' · '+h(s.industry||"行业未提供")+' · '+poolLabel[s.pool]+(s.streak?' · '+s.streak+' 板':'')+'</p>'+
+ (s.pool==="closed"?'<a class="tag" href="'+h($("book-link").href)+'&amp;code='+h(s.code)+'">写下次日判断 ↗</a>':"")+
  '<div class="facts">'+facts.map(([k,v])=>'<div><small>'+k+'</small><b>'+h(v)+'</b></div>').join("")+'</div>'+
  stockInsights(s)+
  '<section><h3>为何涨停 <small>　供应商归因</small></h3>'+(source?
@@ -205,7 +239,6 @@ function draw(){
  $("rows").innerHTML=list.map(s=>'<tr data-code="'+s.code+'" class="'+(active===s.code?"chosen":"")+'"><td><button>'+h(s.name)+'</button><small>'+s.code+'</small></td><td class="'+(s.pool==="closed"?"red":"green")+'">'+(s.pool==="closed"?(s.streak?s.streak+" 板":"未知"):"未封")+'</td><td>'+h(s.first_seal)+'</td><td>'+h(s.break_count)+'</td><td>'+h(s.reasonItem?.summary||s.industry||"—")+'</td></tr>').join("")||'<tr><td colspan="5">没有匹配的触板记录</td></tr>';
  $("count").textContent="显示 "+list.length+" / "+data.stocks.length+" 只 · 连板数为数据商口径，未知板数不推算。无归因时末列展示所属行业。";
 }
-$("trace").innerHTML=Object.entries(data.sources).map(([k,v])=>'<p><b>'+({closed:"涨停池",broken:"炸板池",themes:"成分",news:"消息"})[k]+'</b>　'+h(sourceName(v.source))+"　"+h(({ok:"已采集",partial:"部分缺失",no_historical_membership:"未补采历史成分",unavailable:"不可用",conflict:"数据冲突",skipped:"未采集"})[v.status])+"　"+when(v.observed_at)+" "+h(v.error||(v.errors||[]).join(" / "))+'</p>').join("");
 document.addEventListener("click",e=>{
  const t=e.target.closest("[data-code],[data-choice],[data-pool],[data-drill],[data-kind],[data-focus],[data-exercise]");if(!t)return;
  if(t.dataset.exercise){showExercise(Number(t.dataset.exercise));return}

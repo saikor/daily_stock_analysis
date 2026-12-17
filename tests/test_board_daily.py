@@ -193,3 +193,24 @@ def test_auto_falls_back_to_sina_when_two_unavailable(request_get):
     request_get.side_effect = [requests.Timeout, _response(status=501), _response([_sina("2026-12-15")])]
     assert fetch_daily(CODE, DAY)["source"] == "sina"
     assert request_get.call_count == 3
+
+
+def test_symbol_required_excludes_sina_even_if_both_providers_return_different_codes(request_get):
+    request_get.side_effect = [_eastmoney(code="600000"), _tencent("sh600000"), _response([_sina("2026-12-15")])]
+    with pytest.raises(ValueError, match="No verified"):
+        fetch_daily(CODE, DAY, count=1, require_symbol=True)
+    assert request_get.call_count == 2
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+def test_symbol_required_accepts_verified_single_session_quotes(request_get, source):
+    request_get.side_effect = ([_eastmoney(klines=[CLOSED])] if source == "eastmoney"
+                               else [requests.Timeout, _tencent(qt=_quote())])
+    result = fetch_daily(CODE, DAY, count=1, require_symbol=True)
+    assert result["source"] == source and result["rows"][0]["pre_close_fen"] == 678
+
+
+def test_symbol_required_and_sina_only_are_mutually_exclusive_before_network(request_get):
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        fetch_daily(CODE, DAY, sina_only=True, require_symbol=True)
+    request_get.assert_not_called()

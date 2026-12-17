@@ -10,6 +10,7 @@ from time import sleep
 from src.core.trading_calendar import get_market_now
 from src.repositories import board_archive as repo
 from src.services.board_archive import collect
+from src.services.board_followup import fill_followups
 from src.services.board_prices import fill_prices
 from src.services.board_report import export
 from src.services.market_sentiment import trading_sessions
@@ -91,6 +92,12 @@ def main(argv=None):
         print(json.dumps({"daily_bars": prices}), flush=True)
         if prices["failed"]:
             status = 1
+        if not prices["stopped"] and args.price_source == "auto":
+            followups = fill_followups(database, price_days)
+            if followups["requested"]:
+                print(json.dumps({"practice_bars": followups}), flush=True)
+            if followups["failed"]:
+                status = 1
     output = export(database, args.output, rebuild=bool(args.export_only or args.fill_prices), refresh_days=price_days)
     if not output:
         print("No saved runs.", file=sys.stderr)

@@ -101,6 +101,10 @@ def test_insights_use_requested_revision_and_preserve_missing_history(archive):
     response = client.get(f"{BASE}/runs/{rid}/insights")
     assert response.status_code == 200
     data = response.json()
+    quality = data["quality_overview"]
+    assert quality["theme_matched"] == 1 and quality["theme_total"] == 1
+    assert quality["price_missing"] == 1 and quality["references"] == 0
+    assert quality["history"][-1]["run_id"] == rid
     assert data["dates"][-1] == str(DAY)
     assert data["run_ids"][-1] == rid
     assert len(data["dates"]) == len(data["run_ids"])
