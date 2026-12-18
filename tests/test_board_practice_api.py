@@ -117,6 +117,40 @@ def test_book_is_private_html_without_preloaded_personal_notes(practice):
     assert "打板练习本" in page.text and "私密判断依据" not in page.text
 
 
+@pytest.mark.parametrize("first", ["skip", "yes", "no"])
+def test_watch_respects_frozen_first_plan(practice, monkeypatch, first):
+    from src.services import board_watch
+
+    client, db = practice
+    monkeypatch.setattr(board_watch, "CACHE", board_watch.WatchCache())
+    monkeypatch.setattr(board_watch, "get_market_now", lambda _: db.now)
+    calls = []
+    monkeypatch.setattr(board_watch, "watch_quotes", lambda codes, day: calls.append(codes) or {})
+    path = BASE + "/watch"
+    assert client.post(path).status_code == 403
+    assert client.post(path, headers={**HEADERS, "Origin": "null"}).status_code == 403
+    body = _decision(client, _archive(db), call=first)
+    original = _post(client, ATTEMPTS, body)
+    _post(client, ATTEMPTS, {**body, "request_id": "another-decision", "call": "yes"})
+    assert not _post(client, path)["stocks"]
+    db.now = _at(MONDAY, "10:00")
+    before = client.get(ATTEMPTS).json()
+    response = client.get(path)
+    assert "no-store" in response.headers["cache-control"]
+    assert response.json()["total"] == int(first != "skip") and not calls
+    result = _post(client, path)
+    if first == "skip":
+        assert not result["stocks"] and not calls
+    else:
+        stock, = result["stocks"]
+        assert stock["id"] == original["id"] and stock["call"] == first
+        assert stock["watch"] == body["watch"] and stock["invalidation"] == body["invalidation"]
+        assert calls == [(CODE,)] and stock["missing"] and result["failed"]
+    assert client.get(ATTEMPTS).json() == before
+    db.now = _at(TUESDAY, "10:00")
+    assert not _post(client, path)["stocks"]
+
+
 def test_empty_archive_and_unknown_references(practice):
     client, _ = practice
     assert client.get(BASE + "/days").json()["items"] == []
@@ -341,9 +375,10 @@ def test_all_writes_require_explicit_header_and_reject_cross_origin(practice):
 def test_book_and_personal_data_require_login_when_enabled(practice, monkeypatch):
     client, _ = practice
     monkeypatch.setattr("api.middlewares.auth.is_auth_enabled", lambda: True)
-    for path in ("/book", "/days", "/sheets/1", "/attempts", "/attempts/1", "/export"):
+    for path in ("/book", "/days", "/sheets/1", "/attempts", "/attempts/1", "/export", "/watch"):
         response = client.get(BASE + path)
         assert response.status_code == 401 and response.json()["error"] == "unauthorized"
+    assert client.post(BASE + "/watch", headers=HEADERS).status_code == 401
     for path in ("", "/1/reveal", "/1/review"):
         assert client.post(ATTEMPTS + path, json={}, headers=HEADERS).status_code == 401
 

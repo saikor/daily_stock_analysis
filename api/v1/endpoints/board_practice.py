@@ -1,4 +1,4 @@
-"""Private, same-origin practice book. No handler fetches live market data."""
+"""Private, same-origin practice book. Only an explicit watch refresh may request quotes."""
 
 from typing import Annotated
 
@@ -10,6 +10,7 @@ from api.deps import get_db
 from api.v1.errors import api_error
 from api.v1.schemas.board_practice import PracticeDecision, PracticeReview
 from src.services import board_practice as service
+from src.services import board_watch
 from src.services.board_report import TEMPLATES
 
 
@@ -53,6 +54,16 @@ def notebook(response: Response) -> str:
 @router.get("/days")
 def available_days(session: Database) -> dict:
     return {"items": service.days(session)}
+
+
+@router.get("/watch")
+def watch(session: Database) -> dict:
+    return board_watch.observe(session)
+
+
+@router.post("/watch")
+def refresh_watch(session: Database) -> dict:
+    return board_watch.observe(session, refresh=True)
 
 
 @router.get("/sheets/{run_id}")

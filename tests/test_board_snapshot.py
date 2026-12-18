@@ -30,6 +30,23 @@ def test_undated_stale_and_invalid_snapshots_are_unusable(patch):
     assert not provider._parse(_quote("600000", patch), ["sh600000"], DAY, NOW)
 
 
+def test_manual_batch_is_distinct_from_closing_quotes(monkeypatch):
+    now = NOW.replace(hour=10)
+    data = _quote("600000", {30: "20261217100000"})
+    assert not provider._parse(data, ["sh600000"], DAY, now)
+    monkeypatch.setattr(provider, "get_market_now", lambda _: now)
+    response = SimpleNamespace(status_code=200, content=data)
+    monkeypatch.setattr(provider.requests, "get", lambda *a, **kw: response)
+    row = provider.watch_quotes(["600000"], DAY)["600000"]
+    assert row["price_fen"] == 1210 and "close_fen" not in row
+    response.status_code = 429
+    with pytest.raises(ValueError):
+        provider.watch_quotes(["600000"], DAY)
+    for codes in ([], ["600000"] * 21, ["600000,sz000001"]):
+        with pytest.raises(ValueError, match="Invalid watch list"):
+            provider.watch_quotes(codes, DAY)
+
+
 def test_duplicate_quote_and_budget(monkeypatch):
     q = _quote("600000")
     assert not provider._parse(q + q, ["sh600000"], DAY, NOW)

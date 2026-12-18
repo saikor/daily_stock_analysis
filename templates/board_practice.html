@@ -10,7 +10,7 @@
 <body>
 <header><div class="wrap header">
   <h1><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>打板练习本</h1>
-  <nav aria-label="练习本导航"><button data-tab="write" aria-current="page">写判断</button><button data-tab="log">我的记录</button><button data-tab="stats">复盘统计</button></nav>
+  <nav aria-label="练习本导航"><button data-tab="write" aria-current="page">写判断</button><button data-tab="live">盘中跟踪</button><button data-tab="log">我的记录</button><button data-tab="stats">复盘统计</button></nav>
   <a id="back" href="../board-review/report">返回复盘 ↗</a>
 </div></header>
 <main class="wrap">
@@ -60,6 +60,23 @@
      </form>
    </section>
  </div>
+</section>
+<section id="live" hidden>
+ <div class="toolbar">
+  <div class="flow"><h2>今日观察池</h2><span id="watch-phase" class="badge dim"></span></div>
+  <button id="watch-refresh" class="primary" disabled>刷新报价</button>
+ </div>
+ <div class="panel watch-summary">
+  <div id="watch-count" role="status">正在读取计划…</div>
+  <p id="watch-note"></p>
+  <small>腾讯行情 · 手动采样，可能延时 · 同一服务每 60 秒最多一批 · 报价满 120 秒失效</small>
+ </div>
+ <div id="watch-list"></div>
+ <details class="panel"><summary>跟踪范围与读法</summary>
+  <p>只跟踪今日到期的盘后计划。每股保留首次判断，排除放弃与历史回看，优先规则候选，最多 20 只。点击刷新才请求行情。午休、集合竞价和休市暂停采样。</p>
+  <p>“采样在板”仅表示该笔报价等于当天涨停价。“触及后低于限价”根据日内最高价与现价判断。快照无法确认持续封板、精确开板次数或成交机会。</p>
+  <p>题材来自计划冻结时的完整成分名单。仅在同一版本、同一题材下至少两只有效报价同时在板时提示下限。观察池无法代表全题材。状态时间为本次服务运行期间首次采到该状态的报价时间，服务重启后清空。</p>
+ </details>
 </section>
 <section id="log" hidden>
  <div class="toolbar"><h2>我的练习记录</h2><div class="flow">

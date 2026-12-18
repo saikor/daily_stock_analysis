@@ -43,8 +43,9 @@ function guard(work){
  };
 }
 function selectTab(value){
+ clearInterval(watchTimer);
  revision++;tab=value;
- for(const name of ["write","log","stats"])$(name).hidden=name!==tab;
+ for(const name of ["write","live","log","stats"])$(name).hidden=name!==tab;
  document.querySelectorAll("[data-tab]").forEach(b=>{
    if(b.dataset.tab===tab)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
  });
@@ -274,9 +275,12 @@ function renderStats(){
  ${rows.map(([name,r])=>`<tr><td>${h(name)}${key==="streak"&&name!=="未知"?" 板":""}</td>${[r.unique,r.graded,r.correct,r.wrong,r.pending,r.unknown,r.skip,r.repeats].map(n=>"<td>"+n+"</td>").join("")}</tr>`).join("")}</tbody></table>`:
  empty("尚无统计样本。先保存一次判断，等次日归档后揭晓。");
 }
+{% include "board_watch.js" %}
 document.addEventListener("click",guard(async e=>{
  const b=e.target.closest("button");if(!b||b.disabled)return;
  const d=b.dataset;
+ if(d.tab==="live"||b.id==="watch-refresh"){await openWatch(b.id==="watch-refresh");return}
+ if(d.attempt){await openLog(Number(d.attempt));return}
  if(d.tab==="write"){selectTab("write");if(!view)await init();return}
  if(d.tab==="log"||b.id==="refresh"){await openLog();return}
  if(d.tab==="stats"){
@@ -327,4 +331,5 @@ async function init(){
  const first=items.find(v=>v.run_id===Number(q.get("run_id")))||items[0];
  await openDay(first.run_id,q.get("code"));
 }
-guard(init)();
+if(new URLSearchParams(location.search).get("tab")==="watch")guard(()=>openWatch(false))();
+else guard(init)();

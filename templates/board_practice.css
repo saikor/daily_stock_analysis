@@ -93,4 +93,19 @@ dd,p,li{word-break:break-word;overflow-wrap:anywhere}dd{white-space:pre-wrap}
 @media(max-width:730px){.wrap{width:94%}.header{padding:10px 0 0;gap:4px}h1{font-size:18px}nav{order:3;width:100%;justify-content:space-around}nav button{padding:10px 8px;font-size:14px}
 .layout,.loggrid,#numbers{grid-template-columns:minmax(0,1fr);gap:12px}.picker{position:static;grid-row:auto}.plan{grid-column:auto}
 #list,#recordList{min-height:0;max-height:168px}.row{padding:8px 14px}.panel:not(.picker):not(#records){padding:14px}.toolbar{margin:13px 0}.flow{gap:6px}.toolbar .flow{font-size:13px}.trail,.spark{gap:2px}.trail small,.spark small{font-size:10px}.values{padding:10px;gap:7px}.values b{font-size:14px}.loggrid dl{grid-template-columns:74px 1fr}.stockName,.price{font-size:20px}}
+#watch-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:14px;margin:14px 0}
+#watch-list article{overflow-wrap:anywhere}
+#watch-list .quote{display:flex;align-items:baseline;gap:10px;margin:10px 0;flex-wrap:wrap}
+#watch-list .quote b{font-size:24px}
+#watch-list .history{margin:9px 0;border-top:1px solid var(--border);padding-top:9px}
+#watch-list .conditions{margin:10px 0;padding:10px 12px;background:#f2f7f8;border-radius:8px}
+#watch-list .conditions p{color:var(--ink);white-space:pre-wrap}
+#watch-list .conditions p+p{margin-top:6px}
+#watch-list .empty{padding:30px 16px}
+#watch-list .empty button{margin-top:12px}
+#watch-count{font-size:16px;font-weight:600}
+#watch-note{margin:5px 0;color:#795018}
+#watch-refresh{min-width:100px}
+#live details p{margin-top:8px}
+@media(max-width:420px){nav{gap:2px}nav button{padding:10px 3px;font-size:13px}}
 {% endraw %}
