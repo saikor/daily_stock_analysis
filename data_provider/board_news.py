@@ -193,6 +193,13 @@ def _notices(trade_date: date, codes: list[str], errors: list[str]) -> list[dict
     return list(found.values())
 
 
+def reason_tags(reason: object) -> list[str]:
+    if not isinstance(reason, str):
+        return []
+    tags = (tag.strip() for tag in re.split(r"[+＋]", reason))
+    return list(dict.fromkeys(t for t in tags if t not in {"", "-", "--", "未知", "暂无", "暂无数据"}))
+
+
 def fetch_news(trade_date: date, codes: list[str], *, include_attributions: bool = True) -> dict:
     """Collect only requested codes. With no input codes use the THS pool as a stand-alone source.
 
@@ -203,24 +210,29 @@ def fetch_news(trade_date: date, codes: list[str], *, include_attributions: bool
         raise ValueError("invalid stock code")
     requested = set(codes)
     items, errors = [], []
+    gaps = {}
     if include_attributions:
         try:
             rows = fetch_ths_rows(trade_date)
         except ValueError as exc:
             errors.append(f"THS: {exc}")
+            gaps = dict.fromkeys(requested, "source_failed")
         else:
             if not requested:
                 requested.update(row["code"] for row in rows)
+            gaps = dict.fromkeys(requested, "not_listed")
             for row in rows:
                 reason = row.get("reason_type")
-                if row["code"] not in requested or not isinstance(reason, str):
+                if row["code"] not in requested:
                     continue
-                tags = [tag.strip() for tag in re.split(r"[+＋]", reason) if tag.strip()]
-                if not tags or reason.strip() in {"-", "--", "未知", "暂无", "暂无数据"}:
+                tags = reason_tags(reason)
+                if not tags:
+                    gaps[row["code"]] = "label_missing"
                     continue
+                del gaps[row["code"]]
                 items.append({
                     "code": row["code"], "kind": "attribution", "title": "同花顺涨停归因",
-                    "summary": reason.strip(), "themes": list(dict.fromkeys(tags)),
+                    "summary": reason.strip(), "themes": tags,
                     "published_at": None, "observed_at": row["observed_at"],
                     "source": "同花顺", "url": row["source_url"],
                 })
@@ -228,5 +240,5 @@ def fetch_news(trade_date: date, codes: list[str], *, include_attributions: bool
     return {
         "source": "同花顺、东方财富公告" if include_attributions else "东方财富公告",
         "url": THS_POOL_URL if include_attributions else _NOTICES_URL,
-        "trade_date": trade_date.isoformat(), "items": items, "errors": errors,
+        "trade_date": trade_date.isoformat(), "items": items, "errors": errors, "attribution_gaps": gaps,
     }

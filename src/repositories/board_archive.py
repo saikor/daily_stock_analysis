@@ -58,6 +58,9 @@ def _identity(day, detail):
     # Preserve the original time of identical articles, but keep content corrections distinct.
     if detail["kind"] == "announcement":
         detail = {k: v for k, v in detail.items() if k != "published_at"}
+    elif detail["kind"] == "attribution":
+        # A stock can move between list pages. Retain the earliest source link for identical content.
+        detail = {k: v for k, v in detail.items() if k != "url"}
     return _hash([str(day) if detail["kind"] == "attribution" else None, detail])
 
 
@@ -67,11 +70,12 @@ def save(database, day: date, observed_at: datetime, sources, stocks, themes, it
     themes = sorted(themes, key=lambda r: r["id"])
     evidence = {}
     with database.session_scope() as session:
-        existing = {
-            _identity(day, json.loads(e.detail)): e.fingerprint
-            for e in session.scalars(select(Evidence).join(Link).join(Run, Run.id == Link.run_id)
-                                     .where(Run.trade_date == day, Evidence.kind == "announcement"))
-        }
+        existing = {}
+        query = (select(Evidence).join(Link).join(Run, Run.id == Link.run_id)
+                 .where(Run.trade_date == day, Evidence.kind.in_(("announcement", "attribution")))
+                 .order_by(Evidence.first_seen_at, Evidence.fingerprint))
+        for e in session.scalars(query):
+            existing.setdefault(_identity(day, json.loads(e.detail)), e.fingerprint)
     for item in items:
         # Keep quote-day attributions distinct even if tomorrow's description is identical.
         detail = _content(item)

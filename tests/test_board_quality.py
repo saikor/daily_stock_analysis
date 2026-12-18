@@ -70,8 +70,21 @@ def test_price_conflict_and_missing_reference_do_not_count_as_verified():
 
 def test_unsupported_symbol_is_retained_and_explained():
     run = _run()
-    run["stocks"][1]["code"] = "920876"
-    q = _overview(run, {"920876": {"price_status": "missing", "bars": []}})
+    run["stocks"][1]["code"] = "900001"
+    q = _overview(run, {"900001": {"price_status": "missing", "bars": []}})
     assert q["stocks"] == 2 and q["price_missing"] == 1
-    issue = next(i for i in q["price_issues"] if i["code"] == "920876")
+    issue = next(i for i in q["price_issues"] if i["code"] == "900001")
     assert "尚不支持" in issue["reason"]
+
+
+def test_legacy_gap_does_not_invent_provider_response_or_change_denominator():
+    run = _run()
+    run["stocks"][0]["code"] = "920876"
+    run["items"] = []
+    q = _overview(run)
+    assert (q["attributed"], q["closed_total"]) == (0, 1)
+    assert "尚不支持" not in q["price_issues"][0]["reason"]
+    issue, = q["attribution_issues"]
+    assert "未收录" not in issue["reason"] and "北交所" in issue["reason"]
+    run["sources"]["news"] = {"attribution_gaps": {"920876": "not_listed"}}
+    assert "未收录" in _overview(run)["attribution_issues"][0]["reason"]

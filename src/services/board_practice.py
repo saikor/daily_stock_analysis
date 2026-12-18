@@ -10,10 +10,11 @@ from src.services import board_candidates, board_insights, board_outcome
 from src.storage import to_utc_naive_datetime
 
 
-RULE_VERSION = "close-v1"
+RULE_VERSION = "close-v2"
 CLOSE = time(15, 30)
 PREOPEN = time(9, 15)
-QUOTE_FIELDS = ("date", "open_fen", "high_fen", "low_fen", "close_fen", "volume_shares", "source")
+QUOTE_FIELDS = ("date", "open_fen", "high_fen", "low_fen", "close_fen", "volume_shares", "source",
+                "pre_close_fen", "observed_at", "reference_source", "reference_observed_at")
 STOCK_FIELDS = ("code", "name", "streak", "price_fen", "first_seal", "last_seal", "break_count", "industry",
                 "turnover_pct", "amount_yuan", "seal_yuan")
 
@@ -70,7 +71,7 @@ def sheet(session, run_id):
         raise PracticeError("unknown_run", "找不到该复盘版本。", 404)
     context = _context(current, get_market_now("cn"))
     current["items"] = list(_visible_evidence(current))
-    insights = board_insights.build(session, current)
+    insights = board_insights.build(session, current, practice=True)
     ids = insights["run_ids"]
     previous = archive.detail(session, ids[-2]) if len(ids) > 1 and ids[-2] else None
     older = archive.detail(session, ids[-3]) if len(ids) > 2 and ids[-3] else None
@@ -86,12 +87,13 @@ def sheet(session, run_id):
         choice = choices[code]
         if choice["theme"] == "题材待核实" and attribution.get("themes"):
             choice["theme"] = "归因 · " + attribution["themes"][0]
-        groups = [{"name": g["name"], "kind": g["key"][0], "counts": g["counts"], "stage": g["stage"],
+        groups = [{"name": g["name"], "key": g["key"], "kind": g["key"][0], "counts": g["counts"], "stage": g["stage"],
                    "note": g["note"], "position": g["roles"][code]}
                   for g in insights["groups"] if code in g["roles"]]
         card = {
             **context, **{k: stock.get(k) for k in STOCK_FIELDS}, "screen": choice,
             "reason": attribution.get("summary"), "source": attribution.get("source"),
+            "closing_quote": stock.get("closing_quote"),
             "dates": insights["dates"], "trail": series["trail"], "groups": groups, "run_ids": ids,
             "bars": [{k: b.get(k) for k in QUOTE_FIELDS} for b in series["bars"]],
         }

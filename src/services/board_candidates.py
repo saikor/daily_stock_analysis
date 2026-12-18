@@ -104,7 +104,7 @@ def _acceleration(stocks, bars, evidence):
     return "连续缩量加速" if prior else "单日加速"
 
 
-def _window(theme, bars, dates):
+def _window(theme, bars, dates, code, cutoff):
     """Only compare matched closes without reference-price discontinuities."""
     window = theme.get("return_window") or {}
     start, change = window.get("start"), window.get("change_pct")
@@ -113,9 +113,23 @@ def _window(theme, bars, dates):
         return None
     values = [bars.get(d) for d in dates[dates.index(start):]]
     if (not all(values) or len({b["source"] for b in values}) != 1
+            or not all(_positive(b["close_fen"]) for b in values)
             or any(b.get("pre_close_fen") != a["close_fen"] for a, b in zip(values, values[1:]))):
         return None
     gain = values[-1]["close_fen"] / values[0]["close_fen"] - 1
+    if window.get("source") == "tencent":
+        prices = window.get("prices", {})
+        stamp = _local(window.get("quote_at"))
+        if (len(values) != 2 or not stamp or not _closed_by(stamp, dates[-1], dates[-1]) or stamp > cutoff
+                or prices.get(code) != [values[-1]["close_fen"], values[0]["close_fen"]]
+                or set(prices) != {m["code"] for m in theme["members"]}
+                or not all(_positive(p) and _positive(r) for p, r in prices.values())):
+            return None
+        actual = sum((p - r) / r for p, r in prices.values()) * 100 / len(prices)
+        if abs(actual - change) > 1e-8:
+            return None
+        return (f'{start} 至 {dates[-1]} 个股 {gain:+.2%}，腾讯收盘快照 · {len(prices)} 只成分等权 '
+                f'{change:+.2f}%，相差 {gain * 100 - change:+.2f} 个百分点。')
     return f'{start} 至 {dates[-1]} 个股 {gain:+.2%}，题材 {change:+.2f}%。'
 
 
@@ -155,20 +169,55 @@ def _choose_theme(themes, groups, references, tags):
     return "", "题材待核实", {}
 
 
-def _checks(stock, bar, reasons, evidence):
+def _qualification(stock, series, dates, cutoff, reasons, evidence):
+    """Conservative research scope. A matching percentage move alone never establishes eligibility."""
+    quote = stock.get("closing_quote")
+    if not quote:
+        return stock.get("eligible"), stock.get("limit_up_fen")
+    stamp = _local(quote.get("quote_at"))
+    if (not dates or not _closed_by(stamp, dates[-1], dates[-1]) or stamp > cutoff
+            or quote.get("source") != "tencent" or quote.get("name") != stock["name"]
+            or quote.get("close_fen") != stock.get("price_fen")):
+        reasons.append("收盘报价时间、名称或价格与档案不符")
+        return None, None
+    ref, limit = quote["pre_close_fen"], quote.get("limit_up_fen")
+    if not all(_positive(v) for v in (limit, ref, quote.get("limit_down_fen"))):
+        return None, None
+    evidence.append(f'腾讯行情 {stamp:%H:%M:%S} · 参考昨收 {ref / 100:.2f} 元，涨停限价 {limit / 100:.2f} 元。')
+    if (quote.get("security") != "GP-A" or limit != (ref * 110 + 50) // 100
+            or quote["limit_down_fen"] != (ref * 90 + 50) // 100 or quote["low_fen"] < quote["limit_down_fen"]
+            or stock["name"].upper().startswith(("N", "C", "XD", "XR", "DR"))):
+        return False, limit
+    bar = series.get(dates[-1])
+    if (not bar or bar.get("pre_close_fen") != ref
+            or any(bar.get(k) != quote[k] for k in ("open_fen", "high_fen", "low_fen", "close_fen"))):
+        reasons.append("参考昨收或日线与腾讯快照不一致")
+        return None, limit
+    if len(dates) < 6 or not all(_positive(series.get(d, {}).get("volume_shares")) for d in dates[-6:]):
+        reasons.append("缺少当日及此前五个交易日连续成交记录")
+        return None, limit
+    if series[dates[-2]]["close_fen"] != ref:
+        reasons.append("参考昨收与前一收盘不符，需核对除权等价格变化")
+        return None, limit
+    evidence.append("当日及此前五个交易日均有成交，上下限价与普通主板样本规则相符。")
+    return True, limit
+
+
+def _checks(stock, series, dates, cutoff, reasons, evidence):
     code, name = stock["code"], stock["name"].upper()
-    eligible, limit = stock.get("eligible"), stock.get("limit_up_fen")
+    bar = series.get(dates[-1]) if dates else None
+    eligible, limit = _qualification(stock, series, dates, cutoff, reasons, evidence)
     if not code.startswith(_MAIN) or "ST" in name or "退" in name or eligible is False:
         reasons.append("不属于当日合资格的沪深普通主板样本")
     elif eligible is not True:
         reasons.append("上市及交易资格未核实")
     else:
-        evidence.append("当日沪深普通主板交易资格已核实。")
+        evidence.append("符合普通主板练习样本条件。")
     if not _positive(limit):
         reasons.append("缺少当日实际涨停限价")
     elif stock.get("price_fen") != limit or (bar and bar["high_fen"] != limit):
         reasons.append(f"收盘价或最高价与实际涨停限价 {limit} 分不符")
-    else:
+    elif bar:
         evidence.append(f"收盘价与实际涨停限价一致，均为 {limit} 分。")
     if not bar or bar["close_fen"] != stock.get("price_fen"):
         reasons.append("当日日线缺失、过期或与封板池冲突")
@@ -285,7 +334,7 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
         if code in current["sources"].get("broken", {}).get("overlap", []):
             reasons.append("涨停池与炸板池冲突")
         series = bars[code]
-        _checks(stock, series.get(day), reasons, evidence)
+        _checks(stock, series, dates if valid else [], observed, reasons, evidence)
         recent = [series.get(dates[-n]) if len(dates) >= n else None for n in (1, 2, 3)]
         acceleration = _acceleration([stock, prior.get(code), before.get(code)], recent, evidence)
         if acceleration == "连续缩量加速":
@@ -301,7 +350,7 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
         direct = bool(theme and (theme["id"] in refs or name in refs))
         if not theme:
             reasons.append("缺少当日真实题材成分证据")
-        elif not theme["complete"] or count is None:
+        elif not theme["complete"] or theme.get("expected") != len(theme["members"]) or count is None:
             reasons.append("题材成分或涨停家数未核齐")
         elif count < 3:
             reasons.append(f"题材仅 {count} 只涨停，要求至少 3 只")
@@ -315,7 +364,7 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
             evidence.append("同花顺归因 · " + "、".join(tags) + ("。" if direct else "，待公司证据。"))
         elif not direct:
             reasons.append("缺少收盘前可核对的关联事件或明确的供应商归因")
-        window = _window(theme, series, dates)
+        window = _window(theme, series, dates, code, observed)
         if window:
             evidence.append(window)
         else:
@@ -328,6 +377,16 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
         label = role.get("label", "待核实")
         if role.get("basis"):
             evidence.append(role["basis"])
+        if theme and group.get("note"):
+            evidence.append(group["note"])
+        if stock.get("streak") == 1:
+            relay = "首板观察，尚无连续封板记录"
+        elif (code in prior and _positive(prior[code].get("streak"))
+              and stock.get("streak") == prior[code]["streak"] + 1):
+            relay = f'昨日 {prior[code]["streak"]} 板 → 今日 {stock["streak"]} 板'
+        else:
+            relay = "昨日封板或连续板数未核实"
+        evidence.append(f"接力记录 · {relay}。")
         if label not in _TIERS:
             reasons.append("未核实龙头、补涨或梯队前排角色")
         if not reasons:
@@ -335,6 +394,7 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
                               stock["first_seal"], -stock["amount_yuan"], code)
         result[code] = {"selected": False, "rank": None, "acceleration": acceleration,
                         "market": _market(current["closed"] if ready else None), "role": label, "theme": name,
+                        "relay": relay, "window": window, "theme_key": key, "theme_closed": count if theme else None,
                         "reasons": reasons, "evidence": evidence, "contrast": None}
 
     _rank(result, stocks, keys, priority)

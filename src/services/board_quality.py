@@ -1,10 +1,17 @@
 """Describe the selected archive's coverage without treating missing observations as zero."""
 
 from collections import Counter
-import re
+
+from data_provider.board_daily import supports_daily
 
 
 SOURCE_NAMES = {"closed": "涨停池", "broken": "炸板池", "themes": "概念成分", "news": "归因与公告"}
+GAP_LABELS = {
+    "not_listed": "同花顺本次涨停榜未收录该股",
+    "label_missing": "同花顺已收录，归因字段为空或无有效标签",
+    "source_failed": "同花顺涨停榜请求或校验失败",
+    "unverified": "本版未取得可核实的同花顺归因",
+}
 STATUS_NAMES = {
     "ok": "已采集", "partial": "部分缺失", "unavailable": "不可用", "conflict": "数据冲突",
     "skipped": "未采集", "no_historical_membership": "无历史成分", "unknown": "未记录",
@@ -57,11 +64,20 @@ def overview(run, series, dates, runs):
     announcements = [i for i in run["items"] if i["kind"] != "attribution"]
     window_missing = sum(len(set(dates) - {b["date"] for b in s["bars"]}) for s in series.values())
     price_issues = []
+    attribution_issues = []
+    attributed = {i["code"] for i in run["items"] if i["kind"] == "attribution"}
+    news = run["sources"].get("news", {})
     for stock in run["stocks"]:
+        if stock["pool"] == "closed" and stock["code"] not in attributed:
+            gap = news.get("attribution_gaps", {}).get(stock["code"], "unverified")
+            reason = GAP_LABELS.get(gap, GAP_LABELS["unverified"])
+            if stock["code"].startswith("920") and gap == "unverified":
+                reason += "，该股属北交所，需单独核对榜单范围"
+            attribution_issues.append({"code": stock["code"], "name": stock.get("name"), "reason": reason})
         status = series.get(stock["code"], {}).get("price_status", "missing")
         if status != "ok":
             reason = "收盘价与股票池冲突" if status == "mismatch" else "未取得可核对的当日日线"
-            if not re.fullmatch(r"(?:00|30|60|68)[0-9]{4}", stock["code"]):
+            if not supports_daily(stock["code"]):
                 reason = "当前日线适配器尚不支持此证券代码"
             price_issues.append({"code": stock["code"], "name": stock.get("name"), "reason": reason})
     history = [{"trade_date": day, "run_id": item["id"] if item else None,
@@ -71,7 +87,7 @@ def overview(run, series, dates, runs):
         "price_ok": prices["ok"], "price_missing": prices["missing"], "price_mismatch": prices["mismatch"],
         "references": references, "announcements": len(announcements),
         "window_days": len(dates), "window_missing": window_missing,
-        "price_issues": price_issues,
+        "price_issues": price_issues, "attribution_issues": attribution_issues,
         "published_unknown": sum(not i.get("published_at") for i in announcements),
         "attribution_time_unknown": sum(i["kind"] == "attribution" and not i.get("published_at")
                                         for i in run["items"]),

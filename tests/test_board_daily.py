@@ -64,6 +64,25 @@ def test_eastmoney_unadjusted_order_amount_units_and_reference(request_get):
     }
 
 
+def test_beijing_symbol_market_volume_and_reference(request_get):
+    request_get.return_value = _eastmoney(market=0, code="920876", klines=[CLOSED])
+    bar, = fetch_daily("920876", DAY, count=1, require_symbol=True)["rows"]
+    assert request_get.call_args.kwargs["params"]["secid"] == "0.920876"
+    assert bar["volume_shares"] == 11193300 and bar["pre_close_fen"] == 678
+
+
+def test_beijing_fallback_keeps_shares_and_never_uses_unverified_quote_for_followup(request_get):
+    request_get.side_effect = [_eastmoney(code="920876", market=1), _response([_sina(str(DAY))])]
+    result = fetch_daily("920876", DAY)
+    assert result["source"] == "sina"
+    assert request_get.call_args.kwargs["params"]["symbol"] == "bj920876"
+    assert result["rows"][0]["volume_shares"] == int(_sina(str(DAY))["volume"])
+    request_get.side_effect = [_eastmoney(code="920875", market=0)]
+    with pytest.raises(ValueError):
+        fetch_daily("920876", DAY, count=1, require_symbol=True)
+    assert request_get.call_count == 3
+
+
 def test_optional_missing_values_do_not_use_prior_day_or_zero(request_get):
     request_get.return_value = _eastmoney(
         market=0, code="000715", klines=[PREVIOUS, "2026-12-15,7.46,7.46,7.46,7.46,-,--,0,10.03,,2.77"],

@@ -113,6 +113,17 @@ def test_ths_page_count_and_cross_page_duplicates(serve):
             news.fetch_ths_rows(DAY)
 
 
+def test_missing_reasons_distinguish_absent_row_empty_field_and_request_failure(serve):
+    serve(_pool([ROW, {**ROW, "code": "000002", "reason_type": "暂无＋--"}]), _notices([]))
+    result = news.fetch_news(DAY, ["000001", "000002", "920876"])
+    assert result["attribution_gaps"] == {"000002": "label_missing", "920876": "not_listed"}
+    assert [i["code"] for i in result["items"]] == ["000001"]
+    serve(requests.Timeout("secret"), _notices([]))
+    result = news.fetch_news(DAY, ["920876"])
+    assert result["attribution_gaps"] == {"920876": "source_failed"}
+    assert "secret" not in str(result)
+
+
 def test_broken_uses_other_endpoint_and_keeps_raw_fields(serve):
     broken = {**ROW, "reason_type": None, "latest": 12.34, "high_days": None}
     request = serve(_pool([broken]))

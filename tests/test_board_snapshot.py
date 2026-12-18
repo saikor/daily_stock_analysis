@@ -1,0 +1,105 @@
+"""Closing snapshot boundaries and candidate evidence from the complete pipeline."""
+
+from datetime import date, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from data_provider import board_snapshot as provider
+from src.services import board_archive, board_candidates, board_insights
+
+NOW = datetime.fromisoformat("2026-12-17T16:40:00+08:00")
+DAY = NOW.date()
+DAYS = [date(2026, 12, d) for d in [10, 11, 14, 15, 16, 17]]
+
+
+def _quote(code, patch=None):
+    cols = [""] * 62
+    fields = {1: "样本" + code, 2: code, 3: "12.10", 4: "11", 5: "11.1", 6: "1000", 30: "20261217153000",
+              33: "12.10", 34: "11", 47: "12.10", 48: "9.90", 61: "GP-A"}
+    for i, v in {**fields, **(patch or {})}.items():
+        cols[i] = v
+    return ('v_sh' + code + '="' + '~'.join(cols) + '";').encode("gb18030")
+
+
+@pytest.mark.parametrize("patch", [
+    {30: "20261216160000"}, {30: "20261217145959"}, {30: "20261217170100"}, {2: "600123"},
+    {33: "11.5"}, {5: "bad"}, {6: "0"}, {4: "0"},
+])
+def test_undated_stale_and_invalid_snapshots_are_unusable(patch):
+    assert not provider._parse(_quote("600000", patch), ["sh600000"], DAY, NOW)
+
+
+def test_duplicate_quote_and_budget(monkeypatch):
+    q = _quote("600000")
+    assert not provider._parse(q + q, ["sh600000"], DAY, NOW)
+    calls = []
+    monkeypatch.setattr(provider, "sleep", lambda _: None)
+    monkeypatch.setattr(provider, "get_market_now", lambda _: NOW)
+
+    def fetch(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=429 if len(calls) == 2 else 200, content=q)
+
+    monkeypatch.setattr(provider.requests, "get", fetch)
+    stocks = [dict(code=str(600000 + i), price_fen=1210, pool="closed") for i in range(301)]
+    assert list(provider.closing_quotes(DAY, stocks, [])) == ["600000"]
+    assert len(calls) == 2
+
+
+def _scenario(monkeypatch, patch=None):
+    codes = ["600000", "600001", "600002"]
+    body = b"".join(_quote(c, patch if c == codes[0] else None) for c in codes)
+    monkeypatch.setattr(provider, "get_market_now", lambda _: NOW)
+    monkeypatch.setattr(provider.requests, "get", lambda *a, **k: SimpleNamespace(status_code=200, content=body))
+    monkeypatch.setattr(board_archive, "trading_sessions", lambda *a: DAYS)
+    dates = list(map(str, DAYS))
+    runs = []
+    for i, d in enumerate(dates):
+        stamp = d + "T16:40:00+08:00"
+        stocks = [dict(code=c, name="样本" + c, price_fen=1210 if i == 5 else 1100, pool="closed",
+                       streak=2 if i == 5 and j == 0 else 1, first_seal=f"09:{31 + j}:00", break_count=0,
+                       amount_yuan=500000) for j, c in enumerate(codes if i == 5 else codes[:1])]
+        runs.append(dict(id=i + 1, trade_date=d, observed_at=stamp, is_backfill=False, stocks=stocks,
+                         closed=len(stocks), broken=0, sources={"closed": dict(status="ok", source="test")},
+                         themes=[], items=[]))
+    cur = runs[-1]
+    cur["themes"] = [dict(id="a", name="测试", expected=3, complete=True, collected_at=NOW.isoformat(),
+                          members=[dict(code=c) for c in codes])]
+    cur["items"] = [dict(code=c, kind="attribution", source="同花顺", first_seen_at=NOW.isoformat(),
+                         url="https://example.org", themes=["测试"]) for c in codes]
+    board_archive._attach_quotes(DAY, cur["stocks"], cur["themes"])
+    quotes = {c: [dict(date=d, observed_at=d + "T16:41:00+08:00", source="test", volume_shares=1000,
+                       pre_close_fen=None if d == dates[-1] else 1000, open_fen=1110 if d == dates[-1] else 1010,
+                       high_fen=1210 if d == dates[-1] else 1100, low_fen=1100 if d == dates[-1] else 1000,
+                       close_fen=1210 if d == dates[-1] else 1100) for d in dates] for c in codes}
+    return cur, board_insights.analyze(runs, quotes, dates), runs[-2], runs[-3]
+
+
+def test_frozen_quote_qualifies_with_peer_comparison_and_relay(monkeypatch):
+    args = _scenario(monkeypatch)
+    row = board_candidates.screen(*args)["600000"]
+    assert row["selected"] and row["role"] == "龙头候选"
+    assert "昨日 1 板" in row["relay"] and "3 只成分等权" in row["window"]
+    assert row["theme_closed"] == 3
+    assert args[1]["quality_overview"]["references"] == 3
+    args[0]["themes"][0]["return_window"]["prices"].pop("600002")
+    assert not board_candidates.screen(*args)["600000"]["selected"]
+
+
+@pytest.mark.parametrize("patch", [
+    {47: ""}, {48: "9.89"}, {61: "OTHER"}, {30: "20261217140000"}, {1: "ST样本"}, {4: "10"},
+])
+def test_wrong_or_missing_qualification_blocks_the_candidate(monkeypatch, patch):
+    assert not board_candidates.screen(*_scenario(monkeypatch, patch))["600000"]["selected"]
+
+
+def test_discontinuous_and_short_history(monkeypatch):
+    args = _scenario(monkeypatch)
+    bars = args[1]["stocks"]["600000"]["bars"]
+    bars[-2]["close_fen"] = 1099
+    row = board_candidates.screen(*args)["600000"]
+    assert not row["selected"] and row["window"] is None
+    bars[-2]["close_fen"] = 1100
+    bars.pop(0)
+    assert not board_candidates.screen(*args)["600000"]["selected"]

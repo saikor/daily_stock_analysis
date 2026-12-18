@@ -1,0 +1,69 @@
+"""Bounded closing quotes for the selected pools and their complete concepts."""
+
+from datetime import datetime, time
+import re
+from time import sleep
+
+import requests
+
+from data_provider.board_daily import _units
+from data_provider.tencent_fetcher import TencentFetcher, _to_tencent_symbol
+from src.core.trading_calendar import get_market_now
+
+
+def _parse(content, symbols, day, now):
+    result, seen = {}, set()
+    for symbol, payload in re.findall(r'v_((?:sh|sz|bj)\d{6})="([^"\r\n]*)";', content.decode("gb18030")):
+        code = symbol[2:]
+        if symbol not in symbols:
+            continue
+        if code in seen:
+            result.pop(code, None)
+            continue
+        seen.add(code)
+        fields = payload.split("~")
+        if len(fields) < 62 or fields[2] != code or not re.fullmatch(r"\d{14}", fields[30]):
+            continue
+        try:
+            stamp = datetime.strptime(fields[30], "%Y%m%d%H%M%S").replace(tzinfo=now.tzinfo)
+            close, ref, opening, high, low, upper, lower = [
+                _units(fields[i], 100) for i in (3, 4, 5, 33, 34, 47, 48)]
+            volume = _units(fields[6], 1)
+        except ValueError:
+            continue
+        if (stamp.date() != day or stamp.time() < time(15) or stamp > now or not volume
+                or not all((close, ref, opening, high, low)) or not low <= close <= high
+                or not low <= opening <= high or not fields[1].strip()):
+            continue
+        result[code] = dict(source="tencent", quote_at=stamp.isoformat(), name=fields[1].strip(),
+                            security=fields[61].strip(), close_fen=close, pre_close_fen=ref,
+                            open_fen=opening, high_fen=high, low_fen=low,
+                            limit_up_fen=upper, limit_down_fen=lower)
+    return result
+
+
+def closing_quotes(day, stocks, themes):
+    """Prioritize pool members, then small complete concepts. Stop on the first failed batch."""
+    codes = {s["code"] for s in stocks if s.get("price_fen")}
+    closed = {s["code"] for s in stocks if s["pool"] == "closed"}
+    ordered = dict.fromkeys(sorted(codes))
+    for theme in sorted(themes, key=lambda t: (len(t["members"]), t["id"])):
+        members = {m["code"] for m in theme["members"]}
+        if theme["complete"] and members & closed and len(ordered.keys() | members) <= 800:
+            ordered.update(dict.fromkeys(sorted(members)))
+    symbols = [_to_tencent_symbol(code) for code in list(ordered)[:800]]
+    quotes = {}
+    for i in range(0, len(symbols), 100):
+        if i:
+            sleep(0.35)
+        batch = symbols[i:i + 100]
+        try:
+            response = requests.get(TencentFetcher._QUOTE_ENDPOINT + "=" + ",".join(batch),
+                                    timeout=(3, 6), allow_redirects=False)
+            now = get_market_now("cn")
+            if response.status_code != 200 or now.date() != day:
+                break
+            quotes.update(_parse(response.content, batch, day, now))
+        except (requests.RequestException, UnicodeError):
+            break
+    return quotes

@@ -86,3 +86,4 @@ class BoardReviewInsights(BaseModel):
     groups: list[BoardReviewGroup]
     stocks: dict[str, BoardReviewStockInsights]
     quality_overview: dict[str, Any]
+    revision: dict[str, Any] | None = None

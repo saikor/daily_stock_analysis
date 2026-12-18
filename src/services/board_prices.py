@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
 from data_provider.board_daily import RateLimited, fetch_daily
+from src.core.trading_calendar import get_market_now
 from src.repositories import board_archive as repo
 from src.storage import BoardArchiveBar as Bar
 
@@ -55,6 +56,32 @@ def _store(database, code, day, price, result):
             raise ValueError("Previously saved price conflicts with closing pool")
 
 
+def supplement_reference(session, code, day, result):
+    """Add a dated, independently checked reference without replacing the original daily quote."""
+    rows = result["rows"]
+    if result.get("code") != code or result.get("source") != "eastmoney" or len(rows) < 2:
+        raise ValueError("Missing identified history")
+    previous, fresh = rows[-2:]
+    ref = fresh.get("pre_close_fen")
+    if (fresh["date"] != str(day) or previous["date"] >= fresh["date"] or type(ref) is not int
+            or ref <= 0 or previous["close_fen"] != ref):
+        raise ValueError("Unverified or adjusted reference")
+    anchor = session.get(Bar, (code, day))
+    prior = session.get(Bar, (code, date.fromisoformat(previous["date"])))
+    if not anchor or not prior or json.loads(prior.detail)["close_fen"] != ref:
+        raise ValueError("Missing matching historical close")
+    saved = json.loads(anchor.detail)
+    if any(saved[k] != fresh[k] for k in ("date", "open_fen", "high_fen", "low_fen", "close_fen")):
+        raise ValueError("History differs from saved quote")
+    if saved.get("pre_close_fen") == ref:
+        return False
+    if saved.get("pre_close_fen") is not None:
+        raise ValueError("Existing reference differs")
+    saved.update(pre_close_fen=ref, reference_source="eastmoney", reference_observed_at=get_market_now("cn").isoformat())
+    anchor.detail = json.dumps(saved, separators=(",", ":"), allow_nan=False)
+    return True
+
+
 def fill_prices(database, days: list[date], *, interval=0.4, sina_only=False) -> dict:
     """One synchronous request at a time. No open DB transaction while waiting for a quote."""
     targets = _targets(database, days)
@@ -66,7 +93,7 @@ def fill_prices(database, days: list[date], *, interval=0.4, sina_only=False) ->
         sleep(max(0, next_start - monotonic()))
         next_start = monotonic() + interval
         try:
-            if sina_only or fallback_streak >= 2:
+            if sina_only or (fallback_streak >= 2 and not code.startswith("920")):
                 history = fetch_daily(code, day, sina_only=True)
             else:
                 history = fetch_daily(code, day)

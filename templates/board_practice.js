@@ -53,12 +53,12 @@ function selectTab(value){
 function setMode(){
  $("mode").textContent=modes[view.mode]+(view.is_backfill?" · 历史补采":"");
  $("mode").className="badge"+(view.mode==="replay"?" amber":"");
- $("cutoff").textContent=view.mode==="plan"?"次交易日 09:15 前锁定 · 收盘归档后手动揭晓":"只展示复盘日及以前的行情 · 可含事后补采，单独统计";
+ $("cutoff").textContent=view.mode==="plan"?"次交易日 09:15 前锁定 · 收盘归档后手动揭晓":"仅使用截至复盘日的行情 · 历史回看单独统计";
  $("back").href="../board-review/report?run_id="+view.run_id;
 }
 async function openDay(run,code){
  const ticket=++revision;
- message();$("work").hidden=true;$("intro").hidden=false;$("intro").textContent="正在读取盘后档案…";
+ message();$("work").hidden=$("screening").hidden=true;$("intro").hidden=false;$("intro").textContent="正在读取盘后档案…";
  const data=await api("sheets/"+run);
  if(ticket!==revision)return;
  view=data;active=null;$("day").value=String(run);
@@ -68,6 +68,7 @@ async function openDay(run,code){
  $("intro").textContent="该版本没有可练习的收盘涨停股。";
  const total=view.cards.filter(c=>c.screen.selected).length;
  $("scope").querySelector("[value=selected]").textContent="规则候选 "+total;
+ screening(total);
  if(view.cards.length){
    choose(view.cards.find(c=>c.code===code)||view.cards[0]);
    listStocks();
@@ -76,16 +77,39 @@ async function openDay(run,code){
    if(code&&highlighted)$("list").scrollTop=highlighted.offsetTop-$("list").firstElementChild.offsetTop;
  }
 }
+let restriction="";
+function screening(total){
+ const counts=new Map();
+ for(const c of view.cards)for(const reason of new Set(c.screen.reasons))counts.set(reason,(counts.get(reason)||0)+1);
+ restriction="";
+ $("selection").hidden=true;
+ $("screening").hidden=!view.cards.length;
+ $("summary").textContent="规则候选 "+total+" / "+view.cards.length+" 只"+(total?"":" · 可自主选股练习");
+ $("restrictions").hidden=!counts.size;
+ $("restrictions").open=false;
+ $("limits").replaceChildren();
+ for(const [reason,n] of [...counts].sort((a,b)=>b[1]-a[1])){
+   const button=document.createElement("button");
+   button.type="button";
+   button.innerHTML=h(reason)+"<b>"+n+" 只</b>";
+   button.onclick=()=>{restriction=reason;$("restrictions").open=false;$("scope").value="all";$("search").value="";listStocks()};
+   $("limits").append(button);
+ }
+}
+$("selection").querySelector("button").onclick=()=>{restriction="";listStocks()};
 function listStocks(){
+ $("selection").hidden=!restriction;
+ $("selection").querySelector("span").textContent=restriction;
  const scope=$("scope").value,query=$("search").value.trim().toLowerCase();
  const filtered=view.cards.filter(c=>(scope==="all"||scope==="one"&&c.streak===1||scope==="multi"&&c.streak>1||scope==="selected"&&c.screen.selected)
+   &&(!restriction||c.screen.reasons.includes(restriction))
    &&[c.name,c.code,c.reason,c.industry,...c.groups.map(g=>g.name)].join(" ").toLowerCase().includes(query));
  $("size").textContent=filtered.length+" / "+view.cards.length+" 只";
  if(filtered.length&&!filtered.includes(active))choose(filtered[0]);
  $("list").innerHTML=filtered.map(c=>`<button type="button" class="row" data-stock="${h(c.code)}" aria-pressed="${c===active}">
   <span class="between"><b>${h(c.name)} <small>${h(c.code)}</small></b>${badge(c.streak?c.streak+" 板":"板数未知",c.streak>1?"rose":"dim")}</span>
   <small class="line">${c.screen.selected?"候选 "+c.screen.rank+" · ":""}${h(c.reason||c.screen.theme)}</small></button>`).join("")||
-  empty(scope==="selected"?"未找到符合全部条件的候选。切回全部涨停可自主练习。":"没有匹配的股票。");
+  empty(scope==="selected"?"未找到符合全部条件的候选。可展开上方未入选原因，或切回全部涨停自主练习。":"没有匹配的股票。");
  $("decision").hidden=!filtered.length;$("facts").hidden=!filtered.length;
 }
 function groupPanel(index){
@@ -96,13 +120,24 @@ function groupPanel(index){
   <i style="height:${n==null?0:Math.max(1,n*36/peak)}px"></i><small>${compact(active.dates[i])}</small></div>`).join("")}</div>
   <p>${badge(g.stage)}　${h(g.position.label)} · ${h(g.position.basis)}</p><small>${h(g.note)}</small>`;
 }
+function position(c){
+ const s=c.screen,group=c.groups.find(g=>g.kind==="m"&&g.key===s.theme_key);
+ const peer=group&&view.cards.find(other=>other!==c&&other.groups.some(g=>g.kind==="m"&&g.key===group.key));
+ return `<section class="position"><h3>${h(s.theme)} · ${h(s.role)}</h3>
+ <p>接力记录　${h(s.relay)}</p>
+ <p>${group?h(group.position.basis)+" "+h(group.note):"缺少可核验的成分名单，归因关键词仅供查证。"}</p>
+ ${s.theme_closed!=null?"<p>题材涨停 "+s.theme_closed+" 只 · 入选至少需要 3 只。</p>":""}
+ ${s.window?"<p>"+h(s.window)+"</p>":""}
+ ${peer?'<button type="button" data-stock="'+h(peer.code)+'">同题材对照 · '+h(peer.name)+' '+h(peer.streak)+' 板 ↗</button>':""}</section>`;
+}
 function choose(c){
  active=c;insights={dates:c.dates};
  const s=c.screen;
  $("facts").innerHTML=`<div class="between"><h2 class="stockName">${h(c.name)} <span class="code">${h(c.code)}</span></h2>
  <div class="price up">${formatYuan(c.price_fen)} <small>元</small></div></div>
  <div class="flow">${badge(c.streak?c.streak+" 板":"板数未知","rose")}${badge(s.selected?"规则候选 "+s.rank:"自主练习",s.selected?"":"dim")}
- <small>${h(c.industry||s.theme)} · 加速 ${h(s.acceleration)}</small></div>
+ <small>${h(c.industry||s.theme)} · ${s.acceleration==="未知"?"加速未核实":h(s.acceleration)}</small></div>
+ ${position(c)}
  ${values([["首封",c.first_seal],["末封",c.last_seal],["开板次数",c.break_count],["成交额",amount(c.amount_yuan)],["封单金额",amount(c.seal_yuan)],["换手率",pct(c.turnover_pct)]])}
  <div class="block"><h3>涨停归因 <small>　${h(c.source||"来源待核实")}</small></h3><p>${h(c.reason||"暂无可核对的归因")}</p>
  <div class="trail">${trailHTML(c)}</div><small>触板轨迹　· 未入池　? 未知</small></div>
@@ -251,7 +286,7 @@ document.addEventListener("click",guard(async e=>{
  if(d.stock){
    const c=view.cards.find(x=>x.code===d.stock);
    if(!c)return;
-   if(!b.closest("#list")){$("search").value="";$("scope").value="all"}
+   if(!b.closest("#list")){restriction="";$("search").value="";$("scope").value="all"}
    choose(c);listStocks();if(innerWidth<731)$("facts").scrollIntoView();return;
  }
  if(d.record){message();await showEntry(Number(d.record));if(innerWidth<731)$("entry").scrollIntoView();return}
@@ -276,7 +311,8 @@ $("log").addEventListener("submit",guard(async e=>{
 $("logFilter").onchange=guard(()=>showRecords());
 $("group").onchange=renderStats;
 $("day").onchange=guard(()=>openDay($("day").value));
-$("search").oninput=$("scope").onchange=listStocks;
+$("search").oninput=listStocks;
+$("scope").onchange=()=>{restriction="";listStocks()};
 for(const event of ["pointerover","focusin","click"]){
  $("facts").addEventListener(event,e=>{
   if(e.target.dataset.bar!==undefined)$("bar-note").textContent=barText(active.bars[Number(e.target.dataset.bar)]);

@@ -74,6 +74,23 @@ def _counts(result):
     return result["requested"], result["saved"], result["failed"], result["stopped"]
 
 
+def test_reference_repair_retains_quote_and_checks_prices(db):
+    code = "603319"
+    board_prices._store(db, code, TODAY, 1100, _response(_bar(PREVIOUS), _bar(TODAY, 1100), source="sina"))
+    result = dict(_response(_bar(PREVIOUS), dict(_bar(TODAY, 1100), pre_close_fen=1000)), code=code)
+    with db.session_scope() as session:
+        row = session.get(repo.Bar, (code, TODAY))
+        old = row.observed_at
+        result["rows"][-1]["high_fen"] += 1
+        with pytest.raises(ValueError):
+            board_prices.supplement_reference(session, code, TODAY, result)
+        result["rows"][-1]["high_fen"] -= 1
+        assert board_prices.supplement_reference(session, code, TODAY, result)
+        assert not board_prices.supplement_reference(session, code, TODAY, result)
+        assert row.source == "sina" and row.observed_at == old
+        assert json.loads(row.detail)["reference_source"] == "eastmoney"
+
+
 def test_select_preferred_per_session_and_latest_priced_anchor_once(db, fetch):
     _archive(db, EARLY, {"000005": 1050})  # Outside the requested sessions.
     _archive(db, PREVIOUS, {"000001": 900, "000002": 920})
@@ -94,6 +111,14 @@ def test_select_preferred_per_session_and_latest_priced_anchor_once(db, fetch):
     fetch.reset_mock()
     assert _counts(board_prices.fill_prices(db, [PREVIOUS, TODAY], interval=0)) == (0, 0, 0, False)
     fetch.assert_not_called()
+
+
+def test_beijing_tries_verified_source_after_two_sina_fallbacks(db, fetch):
+    _archive(db, TODAY, {"000001": 1000, "000002": 1000, "920876": 1924})
+    fetch.side_effect = [_response(_bar(TODAY), source="sina"), _response(_bar(TODAY), source="sina"),
+                         _response(_bar(TODAY, 1924))]
+    assert _counts(board_prices.fill_prices(db, [TODAY], interval=0)) == (3, 3, 0, False)
+    fetch.assert_called_with("920876", TODAY)
 
 
 def test_overlapping_windows_preserve_original_source_observation_and_prices(db, fetch):

@@ -266,6 +266,22 @@ def test_replay_excludes_future_evidence_and_bars(practice):
     assert saved["card"] == sheet["cards"][0] and saved["outcome"] is None
 
 
+def test_later_reference_and_daily_repair_do_not_enter_practice(practice):
+    client, db = practice
+    db.now = _at(TUESDAY)
+    run = _archive(db)
+    _bar(db, FRIDAY)
+    with db.session_scope() as session:
+        row = session.get(repo.Bar, (CODE, FRIDAY))
+        row.detail = json.dumps(dict(json.loads(row.detail), reference_source="eastmoney",
+                                     reference_observed_at=_at(MONDAY).isoformat()))
+    card = _sheet(client, run)["cards"][0]
+    assert card["version"] == "close-v2" and card["bars"][0]["pre_close_fen"] is None
+    with db.session_scope() as session:
+        session.get(repo.Bar, (CODE, FRIDAY)).observed_at = to_utc_naive_datetime(_at(MONDAY))
+    assert _sheet(client, run)["cards"][0]["bars"] == []
+
+
 def test_plan_cutoff_and_redo_are_separate_attempts(practice):
     client, db = practice
     run = _archive(db)

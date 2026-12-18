@@ -157,12 +157,16 @@ def _sina(symbol: str, day: date, count: int) -> tuple[str, list[dict]]:
     return f"{endpoint}?{urlencode(params)}", rows[-count:]
 
 
+def supports_daily(code: str) -> bool:
+    return isinstance(code, str) and bool(re.fullmatch(r"(?:(?:00|30|60|68)[0-9]{4}|920[0-9]{3})", code))
+
+
 def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False, require_symbol=False) -> dict:
     """Fetch unadjusted bars from one provider, optionally requiring a verified symbol in its response."""
     if sina_only and require_symbol:
         raise ValueError("sina_only and require_symbol are mutually exclusive")
-    if not isinstance(code, str) or not re.fullmatch(r"(?:00|30|60|68)[0-9]{4}", code):
-        raise ValueError("Expected a six-digit Shanghai or Shenzhen equity code")
+    if not supports_daily(code):
+        raise ValueError("Unsupported equity code for board history")
     if type(count) is not int or not 1 <= count <= 250:
         raise ValueError("Expected 1 to 250 bars")
     now = get_market_now("cn")
@@ -170,7 +174,11 @@ def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False, requi
             or (day == now.date() and now.time() < time(15, 30))):
         raise ValueError("Expected a completed trading day")
     symbol = _to_tencent_symbol(code)
-    loaders = [] if sina_only else [("eastmoney", _eastmoney), ("tencent", _tencent)]
+    loaders = [] if sina_only else [("eastmoney", _eastmoney)]
+    # The Beijing endpoint returned a live quote but no historical Tencent bars.
+    # Do not assume a volume multiplier or substitute a live quote for a dated bar.
+    if not sina_only and not symbol.startswith("bj"):
+        loaders.append(("tencent", _tencent))
     if not require_symbol:
         loaders.append(("sina", _sina))
     for source, loader in loaders:

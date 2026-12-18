@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from src.repositories import board_archive as repo
+from src.services import board_revisions
 from src.services.market_sentiment import SentimentCalendarUnavailable, trading_sessions
 from src.services.board_quality import overview
 
@@ -204,6 +205,11 @@ def analyze(runs, quotes, sessions):
     series = {}
     for code, stock in current["stocks"].items():
         bars = sorted((b for b in quotes.get(code, ()) if b["date"] in sessions), key=lambda b: b["date"])
+        quote = stock.get("closing_quote")
+        if (bars and quote and bars[-1].get("pre_close_fen") is None and bars[-1]["date"] == dates[-1]
+                and all(bars[-1][k] == quote[k] for k in ("open_fen", "high_fen", "low_fen", "close_fen"))):
+            bars[-1] = dict(bars[-1], pre_close_fen=quote["pre_close_fen"], reference_source=quote["source"],
+                            reference_observed_at=quote["quote_at"])
         status = "ok"
         if not bars or bars[-1]["date"] != dates[-1] or not stock.get("price_fen"):
             status = "missing"
@@ -223,7 +229,7 @@ def analyze(runs, quotes, sessions):
             "quality_overview": overview(runs[-1], series, dates, runs)}
 
 
-def build(session, current):
+def build(session, current, *, practice=False):
     """Generate a read-only retrospective view. Prefer a single usable revision per earlier day."""
     end = date.fromisoformat(current["trade_date"])
     try:
@@ -234,8 +240,21 @@ def build(session, current):
         days = [end]
     runs = []
     for day in days[-10:-1]:
-        header = repo.preferred(repo.history(session, day=day, limit=None))
+        versions = repo.history(session, day=day, limit=None)
+        if practice:
+            versions = [v for v in versions if v["observed_at"] <= current["observed_at"]]
+        header = repo.preferred(versions)
         runs.append(repo.detail(session, header["id"]) if header else None)
     codes = [s["code"] for s in current["stocks"]]
     quotes = repo.daily_bars(session, codes, days)
-    return analyze([*runs, current], quotes, [str(d) for d in days])
+    if practice:
+        # Bars are collected immediately after the run. Later-day repairs belong only in retrospective reports.
+        for code, records in quotes.items():
+            quotes[code] = [b for b in records if b["observed_at"][:10] <= current["trade_date"]]
+            for bar in quotes[code]:
+                if bar.get("reference_observed_at", "")[:10] > current["trade_date"]:
+                    bar.update(pre_close_fen=None, reference_source=None, reference_observed_at=None)
+    result = analyze([*runs, current], quotes, [str(d) for d in days])
+    if not practice:
+        result["revision"] = board_revisions.build(session, current)
+    return result

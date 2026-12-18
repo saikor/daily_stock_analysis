@@ -151,6 +151,24 @@ def test_insights_link_prior_session_and_exclude_future_prices(archive):
     assert stock["bars"][0]["observed_at"]
 
 
+def test_same_session_revision_uses_only_immediately_previous_batch(archive):
+    client, db = archive
+    _save(db, day=PREVIOUS)
+    first = _save(db)
+    second = _save(db, incomplete=True)
+    with db.session_scope() as session:
+        data = repo.detail(session, second)
+    item = dict(data["items"][0], summary="仅晚间可见", observed_at=data["observed_at"])
+    third = repo.save(db, DAY, datetime.fromisoformat(data["observed_at"]), data["sources"],
+                      data["stocks"], data["themes"], [item])["id"]
+    assert client.get(f"{BASE}/runs/{first}/insights").json()["revision"] is None
+    revision = client.get(f"{BASE}/runs/{third}/insights").json()["revision"]
+    assert revision["previous_id"] == second
+    assert revision["counts"]["revised"] == 1
+    assert "仅晚间可见" not in client.get(f"{BASE}/report?run_id={second}").text
+    assert "仅晚间可见" in client.get(f"{BASE}/report?run_id={third}").text
+
+
 def test_html_prefers_usable_version_and_allows_explicit_version(archive):
     client, db = archive
     complete, latest = _save(db), _save(db, incomplete=True)

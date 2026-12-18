@@ -96,6 +96,26 @@ def test_repeated_observation_and_amendment_keep_first_seen(db, providers):
     assert [m["code"] for m in new["themes"][0]["members"]] == ["000001", "000002"]
 
 
+def test_attribution_page_change_keeps_first_seen_and_original_link(db, providers, monkeypatch):
+    original = board_news.fetch_news
+    first = archive.collect(db, TODAY)
+    providers.now += timedelta(hours=1)
+
+    def moved(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["items"][0]["url"] += "?page=2"
+        return result
+
+    monkeypatch.setattr(board_news, "fetch_news", moved)
+    assert archive.collect(db, TODAY)["id"] == first["id"]
+    providers.title = "新公告"
+    second = archive.collect(db, TODAY)
+    with db.session_scope() as session:
+        assert first["id"] != second["id"]
+        attr, = (i for i in repo.detail(session, second["id"])["items"] if i["kind"] == "attribution")
+        assert attr["first_seen_at"] == NOW.isoformat() and "?page" not in attr["url"]
+
+
 def test_backfill_never_loads_todays_theme_members(db, providers, monkeypatch):
     monkeypatch.setattr(board_themes, "fetch_themes", lambda *a, **kw: pytest.fail("future membership"))
     previous = TODAY - timedelta(days=1)
@@ -146,6 +166,29 @@ def test_one_invalid_input_rolls_back_the_entire_transaction(db, providers):
     with db.session_scope() as session:
         assert not repo.history(session)
         assert not session.scalars(select(repo.Stock)).all()
+
+
+def test_only_unattributed_closed_stocks_are_flagged_and_details_are_versioned(db, providers, monkeypatch, tmp_path):
+    providers.closed.append({**_stock("920876", 1), "reason": "暂无数据"})
+    original = board_news.fetch_news
+
+    def news(day, codes, **kwargs):
+        return {**original(day, codes, **kwargs),
+                "attribution_gaps": {"920876": "not_listed", "000002": "not_listed"}}
+
+    monkeypatch.setattr(board_news, "fetch_news", news)
+    first = archive.collect(db, TODAY)
+    assert first["quality"] == "partial" and first["closed"] == 2 and first["attributed_count"] == 1
+    assert board_review._summary(first)["attribution_gaps"] == {"920876": "not_listed"}
+    assert archive.collect(db, TODAY)["action"] == "unchanged"
+    providers.closed[-1]["reason"] = "示例"
+    updated = archive.collect(db, TODAY)
+    assert updated["quality"] == "complete" and updated["attributed_count"] == 2
+    assert "attribution_gaps" not in updated["sources"]["news"]
+    latest = export(db, tmp_path)
+    old = tmp_path / f"{TODAY}-{first['id']}.html"
+    assert "归因待核实 · 920876" in old.read_text(encoding="utf-8")
+    assert "归因待核实 · 920876" not in latest.read_text(encoding="utf-8")
 
 
 def test_export_escapes_source_text_and_preserves_revisions(db, providers, tmp_path):

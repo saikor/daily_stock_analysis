@@ -1,0 +1,77 @@
+{% set rev = report.insights.revision %}
+{% set states = {"new":"新增", "revised":"修订", "not_seen":"本版未见", "coverage":"覆盖变化"} %}
+{% set kinds = {"announcement":"公告","news":"消息","attribution":"归因"} %}
+{% macro evidence(item, version, revised) %}
+<div class="version-text">
+  <b>#{{ version }} · {{ item.source }}</b>
+  {% if item.url.lower().startswith(("https://","http://")) %}<a target="_blank" rel="noopener noreferrer" href="{{ item.url }}">来源 ↗</a>{% endif %}
+  <div>{{ item.title }}</div>
+  {% if item.summary and (item.kind != "announcement" or revised) %}<div>{{ item.summary }}</div>{% endif %}
+  {% if item.themes %}<p>标签 · {{ item.themes|join("、") }}</p>{% endif %}
+  <small>{{ "供应商展示" if item.kind == "announcement" else "来源发布" }} {{ item.published_at[:19]|replace("T"," ") if item.published_at else "未知" }}</small>
+  <small>本库首次发现 {{ item.first_seen_at[:19]|replace("T"," ") if item.first_seen_at else "未知" }}</small>
+</div>
+{% endmacro %}
+{% macro membership(t) -%}
+{% if t %}{{ t.name }} · {{ t.count }}/{{ t.expected if t.expected is not none else "未知" }} 只{{ "" if t.complete else "（不全）" }}{% else %}未见{% endif %}
+{%- endmacro %}
+<section id="revision" class="panel pad" aria-label="同日版本对照">
+{% if not rev %}
+<div class="line"><h2>同日版本对照</h2><p>首份存档 · 本日暂无更早版本</p></div>
+{% else %}
+<div class="line"><h2>同日版本对照</h2>
+  <div><a id="previous-revision" href="{% if offline %}{{ report.trade_date }}-{{ rev.previous_id }}.html{% else %}?run_id={{ rev.previous_id }}{% endif %}">#{{ rev.previous_id }} · {{ rev.previous_at[:19]|replace("T"," ") }}</a>
+  → <b>#{{ report.id }} · {{ report.observed_at[11:19] if report.observed_at[:10] == rev.previous_at[:10] else report.observed_at[:19]|replace("T"," ") }}</b></div>
+</div>
+<div class="badge-row">
+<span class="pill">新增 {{ rev.counts.new }} 条</span><span class="pill">修订 {{ rev.counts.revised }} 条</span>
+<span class="pill{% if rev.counts.not_seen %} warn{% endif %}">本版未见 {{ rev.counts.not_seen }} 条</span>
+<small>公告与消息 {{ rev.counts.news }} 条 · 归因 {{ rev.counts.attribution }} 条 · 涉及 {{ rev.stocks|length }} 只股票</small>
+</div>
+{% if rev.pool_changed %}<p class="warning">两次触板名单不同，消息采集范围也可能变化。</p>{% endif %}
+{% if rev.coverage.news != ['ok','ok'] %}<p class="warning">归因与消息来源未全部核齐，统计仅覆盖已存档的内容。</p>{% endif %}
+{% if rev.counts.not_seen %}<p class="warning">本版未见的内容可能漏采，无法确认撤回。</p>{% endif %}
+{% if rev.stocks %}
+<details id="evidence-diff">
+<summary>按股票查看消息与归因变化</summary>
+<p>新增指相对上一版多出的记录。本库首次发现指首次采到这版内容。时间均为上海时间，公告展示时间可能晚于事件发生时间。盘后公告与涨停的关系待核实。</p>
+<div class="tools">
+<input id="revision-search" type="search" aria-label="搜索版本变化" placeholder="股票、代码或内容">
+<select id="revision-kind" aria-label="证据类型"><option value="">全部类型</option><option value="announcement">公告</option><option value="news">消息</option><option value="attribution">归因</option></select>
+<select id="revision-status" aria-label="变化类型"><option value="">全部变化</option><option value="new">新增</option><option value="revised">修订</option><option value="not_seen">本版未见</option></select>
+<button type="button" id="revision-clear">清除筛选</button>
+</div>
+<p id="revision-count" role="status"></p>
+{% for stock in rev.stocks %}
+<details class="revision-stock">
+<summary><span>{{ stock.code }} {{ stock.name or '' }}</span>　<small>{{ stock.changes|length }} 条{% if not stock.in_current %} · 本版未入池{% elif not stock.in_previous %} · 上版未入池{% endif %}</small><span class="headline"></span></summary>
+{% if stock.in_current %}<button class="drill" data-drill="{{ stock.code }}">查看个股详情 ↗</button>{% endif %}
+{% for change in stock.changes %}
+{% set item = change.after or change.before %}
+<article data-status="{{ change.status }}" data-type="{{ item.kind }}"
+ data-preview="{{ states[change.status] }} · {{ item.published_at[11:19] if item.published_at else '时间未知' }}　{{ item.summary if item.kind == 'attribution' else item.title }}">
+<span class="pill{% if change.status != 'new' %} warn{% endif %}">{{ states[change.status] }} · {{ kinds[item.kind] }}</span>
+{% if change.before %}{{ evidence(change.before, rev.previous_id, change.status == 'revised') }}{% endif %}
+{% if change.after %}{{ evidence(change.after, report.id, change.status == 'revised') }}{% endif %}
+</article>
+{% endfor %}
+</details>
+{% endfor %}
+</details>
+{% else %}<p>未观察到消息或归因内容变化。</p>{% endif %}
+{% if rev.coverage.themes != ['ok','ok'] %}<p class="warning">题材来源未全部核齐，只比较两版均完整的成分名单。</p>{% endif %}
+{% if rev.themes %}
+<details id="theme-diff"><summary>题材名单与覆盖变化 · {{ rev.themes|length }} 个</summary>
+<p>仅对照已采集的概念。题材新出现或本版未见可能源于榜单范围变化。</p>
+{% for t in rev.themes %}
+<article>
+<span class="pill">{{ states[t.status] }}</span> {{ membership(t.before) }} → {{ membership(t.after) }}
+{% if t.status == 'coverage' %}<p>至少一版名单不可比，无法确认成分增减。</p>{% endif %}
+{% for label, members in [('本版多见',t.added),('本版未见',t.not_seen)] if members %}
+<p>{{ label }} {{ members|length }} 只 · {% for member in members %}{{ member.code }} {{ member.name }}{{ '、' if not loop.last else '' }}{% endfor %}</p>
+{% endfor %}
+</article>
+{% endfor %}</details>
+{% else %}<p>未观察到题材名单变化。</p>{% endif %}
+{% endif %}
+</section>

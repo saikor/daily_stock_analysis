@@ -22,6 +22,9 @@ def _summary(run):
               "attributed_count", "evidence_count", "theme_count", "member_count")
     result = {k: run[k] for k in fields}
     result["sources"] = {k: v["status"] for k, v in run["sources"].items()}
+    gaps = run["sources"].get("news", {}).get("attribution_gaps")
+    if gaps:
+        result["attribution_gaps"] = gaps
     return result
 
 

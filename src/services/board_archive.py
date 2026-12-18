@@ -1,6 +1,6 @@
 """Build a point-in-time, source-labelled close archive without invoking analysis or an LLM."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import logging
 import re
 from urllib.parse import urlsplit
@@ -81,6 +81,8 @@ def _fetch(sources, day, key, loader, field, validate):
             "observed_at": get_market_now("cn").isoformat(), "count": len(rows),
             "errors": [str(e)[:150] for e in errors[:10]], "total": result.get("total"),
         }
+        if key == "news" and result.get("attribution_gaps"):
+            sources[key]["attribution_gaps"] = result["attribution_gaps"]
         return rows
     except Exception as exc:
         # Each independent source is a fault boundary. Only the exception class enters the report.
@@ -90,10 +92,39 @@ def _fetch(sources, day, key, loader, field, validate):
         return []
 
 
+def _attach_quotes(day, stocks, themes):
+    """Freeze independent closing quotes and a reproducible equal-weight session comparison."""
+    from data_provider.board_snapshot import closing_quotes
+
+    if not any(s.get("price_fen") for s in stocks):
+        return
+    sessions = trading_sessions(day - timedelta(days=35), day)
+    if len(sessions) < 2 or sessions[-1] != day:
+        return
+    quotes = closing_quotes(day, stocks, themes)
+    if not quotes:
+        logger.warning("No dated closing quotes available on %s", day)
+    for stock in stocks:
+        q = quotes.get(stock["code"])
+        if q and q["close_fen"] == stock.get("price_fen") and q["name"] == stock["name"]:
+            stock["closing_quote"] = q
+    for theme in themes:
+        codes = [m["code"] for m in theme["members"]]
+        if (not theme["complete"] or theme.get("expected") != len(codes)
+                or not codes or not all(c in quotes for c in codes)):
+            continue
+        prices = {c: [quotes[c]["close_fen"], quotes[c]["pre_close_fen"]] for c in codes}
+        theme["return_window"] = {
+            "start": str(sessions[-2]), "end": str(day), "source": "tencent", "prices": prices,
+            "change_pct": sum((last - ref) / ref for last, ref in prices.values()) * 100 / len(codes),
+            "quote_at": max(quotes[c]["quote_at"] for c in codes),
+        }
+
+
 def collect(database, day: date, *, theme_limit=20):
     from data_provider.board_pool import fetch_pool
     from data_provider.board_themes import fetch_themes
-    from data_provider.board_news import fetch_news
+    from data_provider.board_news import fetch_news, reason_tags
 
     now = get_market_now("cn")
     if day > now.date() or (day == now.date() and now.time() < time(15, 30)):
@@ -121,15 +152,20 @@ def collect(database, day: date, *, theme_limit=20):
                        lambda rows: _valid_news(rows, codes, day))
         attributed = {i["code"] for i in items if i["kind"] == "attribution"}
         for s in stocks:
-            if s["pool"] == "closed" and s.get("reason") and s["code"] not in attributed:
+            tags = reason_tags(s.get("reason"))
+            if s["pool"] == "closed" and tags and s["code"] not in attributed:
                 origin = sources[s["pool"]]
                 items.append({
                     "code": s["code"], "kind": "attribution", "title": "同花顺涨停归因",
                     "summary": s["reason"], "source": "同花顺", "url": s.get("source_url") or origin["url"],
                     "observed_at": s.get("observed_at") or origin["observed_at"], "published_at": None,
-                    "themes": list(dict.fromkeys(t.strip() for t in re.split(r"[+＋]", s["reason"]) if t.strip())),
+                    "themes": tags,
                 })
-        if _codes(closed) - {i["code"] for i in items if i["kind"] == "attribution"}:
+        gaps = sources["news"].pop("attribution_gaps", {})
+        missing = _codes(closed) - {i["code"] for i in items if i["kind"] == "attribution"}
+        if missing:
+            fallback = "label_missing" if has_reason else "unverified"
+            sources["news"]["attribution_gaps"] = {code: gaps.get(code, fallback) for code in sorted(missing)}
             if sources["news"]["status"] == "ok":
                 sources["news"]["status"] = "partial"
     else:
@@ -139,6 +175,11 @@ def collect(database, day: date, *, theme_limit=20):
     if day == now.date():
         themes = _fetch(sources, day, "themes", lambda: fetch_themes(day, limit=theme_limit),
                         "themes", _valid_themes)
+        if get_market_now("cn").date() == day:
+            try:
+                _attach_quotes(day, stocks, themes)
+            except Exception as exc:
+                logger.warning("Optional closing snapshot unavailable (%s)", type(exc).__name__)
         if get_market_now("cn").date() != day:
             themes = []
             sources["themes"] = {"status": "unavailable", "error": "date_changed"}
