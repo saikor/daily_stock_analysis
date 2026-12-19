@@ -120,7 +120,7 @@ def _leader_quotes(session, ranked: list[dict], day: date) -> dict:
     return verified
 
 
-def _members(session, board: dict, day: date, errors: list[str], deadline: float) -> tuple[list[dict], bool]:
+def _members(session, board, day, errors, deadline, audit):
     key, expected = board["id"], board["expected"]
     members = {}
     pages = (expected + _PAGE_SIZE - 1) // _PAGE_SIZE
@@ -138,6 +138,7 @@ def _members(session, board: dict, day: date, errors: list[str], deadline: float
         except (ThemeUnavailable, requests.exceptions.JSONDecodeError) as exc:
             errors.append(f"{key} page {page}: {exc}")
             break
+        audit["pages"].append(len(rows) if isinstance(rows, list) else None)
         if not isinstance(rows, list) or len(rows) != min(_PAGE_SIZE, expected - len(members)):
             errors.append(f"{key} page {page}: inconsistent member count")
             break
@@ -172,7 +173,8 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
     _check_day(trade_date)
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("Concept limit must be between 1 and 20")
-    errors, themes = [], []
+    errors, themes, checks = [], [], []
+    conflict_budget = 2
     deadline = time.monotonic() + 60
     with requests.Session() as session:
         total, ranked = _rankings(_read(session, _RANK_URL, trade_date).content, errors)
@@ -189,14 +191,30 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
             if time.monotonic() >= deadline:
                 errors.append("Concept collection time budget exhausted")
                 break
+            audit = dict(id=key, name=board["name"], ranked=board["expected"], node=None,
+                         pages=[], verified=0, status="incomplete")
+            checks.append(audit)
             try:
                 # The ranking can cap its count at 100 while membership continues on later pages.
                 if board["expected"] >= 100:
                     count = _read(session, _COUNT_URL, trade_date, node=key).text.strip().strip('"')
-                    if not re.fullmatch(r"[1-9][0-9]{0,4}", count) or int(count) < board["expected"]:
+                    if not re.fullmatch(r"[1-9][0-9]{0,4}", count):
+                        audit["status"] = "invalid_count"
                         raise ThemeUnavailable(f"{key}: invalid separate member count")
+                    audit["node"] = int(count)
+                    if int(count) < board["expected"]:
+                        # Diagnose at most one two-page conflict. Never admit disputed members.
+                        audit["status"] = "conflict"
+                        errors.append(f"{key}: rank {board['expected']} exceeds node {count}")
+                        pages = (board["expected"] + _PAGE_SIZE - 1) // _PAGE_SIZE
+                        if pages <= conflict_budget:
+                            conflict_budget -= pages
+                            sample, _ = _members(session, board, trade_date, errors, deadline, audit)
+                            audit["verified"] = len(sample)
+                        continue
                     board["expected"] = int(count)
-                members, complete = _members(session, board, trade_date, errors, deadline)
+                members, complete = _members(session, board, trade_date, errors, deadline, audit)
+                audit.update(verified=len(members), status="ok" if complete else "incomplete")
             except ThemeUnavailable as exc:
                 errors.append(str(exc))
                 continue
@@ -210,5 +228,5 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
     _check_day(trade_date)
     return {
         "source": "sina_concept", "url": _RANK_URL, "trade_date": trade_date.isoformat(),
-        "total": total, "themes": themes, "errors": errors,
+        "total": total, "themes": themes, "errors": errors, "checks": checks,
     }

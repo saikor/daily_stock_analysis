@@ -115,6 +115,26 @@ def test_invalid_second_page_cannot_be_reported_as_full_coverage(responses, monk
     assert len(result["themes"][0]["members"]) == 1
 
 
+def test_conflicting_count_audited_but_excluded(responses):
+    calls, results = responses
+    members = [_member(f"{i:06d}") for i in range(1, 101)]
+    results.extend([_ranking(100), _response(_quote()), _response('"99"'),
+                    _response(members[:80]), _response(members[80:])])
+    result = source.fetch_themes(DAY, limit=1)
+    assert result["themes"] == [] and result["errors"] and len(calls) == 5
+    check, = result["checks"]
+    assert check["status"] == "conflict" and check["verified"] == 100
+    assert check["ranked"] == 100 and check["node"] == 99 and check["pages"] == [80, 20]
+
+
+@pytest.mark.parametrize("count", ["0", "null", "abc", "123456"])
+def test_invalid_count_never_probes_members(responses, count):
+    calls, results = responses
+    results.extend([_ranking(100), _response(_quote()), _response(count)])
+    result = source.fetch_themes(DAY, limit=1)
+    assert not result["themes"] and result["checks"][0]["status"] == "invalid_count" and len(calls) == 3
+
+
 def test_rank_count_capped_at_100_uses_the_node_total(responses):
     members = [_member(f"{i:06d}") for i in range(1, 168)]
     calls, results = responses

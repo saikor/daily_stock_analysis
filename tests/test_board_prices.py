@@ -121,6 +121,27 @@ def test_beijing_tries_verified_source_after_two_sina_fallbacks(db, fetch):
     fetch.assert_called_with("920876", TODAY)
 
 
+@pytest.mark.parametrize("wrong", [None, "volume_shares", "close_fen", "high_fen", "low_fen", "open_fen"])
+def test_same_response_verifies_prior_bar_without_overwriting_it(db, fetch, monkeypatch, wrong):
+    code = "000001"
+    monkeypatch.setattr(board_prices, "get_market_now", lambda _: datetime.combine(TODAY, datetime.min.time()))
+    board_prices._store(db, code, PREVIOUS, 1000, _response(_bar(PREVIOUS)))
+    original = _bars(db)
+    _archive(db, TODAY, {code: 1100})
+    prior = _bar(PREVIOUS)
+    if wrong:
+        prior[wrong] += 1
+    fetch.return_value = dict(_response(prior, _bar(TODAY, 1100), source="tencent"), code=code)
+    assert board_prices.fill_prices(db, [TODAY], interval=0)["saved"] == 1
+    assert board_prices.fill_prices(db, [TODAY], interval=0)["requested"] == 0
+    assert fetch.call_count == 1 and _bars(db)[code, PREVIOUS] == original[code, PREVIOUS]
+    bar = dict(_bars(db)[code, TODAY][2], source="tencent", observed_at=str(TODAY) + "T16:40:10+08:00")
+    assert board_prices.history_match(bar, _bar(PREVIOUS)) == ("conflict" if wrong else "matched")
+    assert board_prices.history_match(bar, _bar(EARLY)) == "unknown"
+    bar["observed_at"] = "2026-12-16T16:40:10+08:00"
+    assert board_prices.history_match(bar, _bar(PREVIOUS)) == "unknown"
+
+
 def test_overlapping_windows_preserve_original_source_observation_and_prices(db, fetch):
     _archive(db, PREVIOUS, {"000001": 1000})
     fetch.return_value = _response(_bar(EARLY, 980), _bar(PREVIOUS))

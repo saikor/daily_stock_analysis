@@ -83,6 +83,8 @@ def _fetch(sources, day, key, loader, field, validate):
         }
         if key == "news" and result.get("attribution_gaps"):
             sources[key]["attribution_gaps"] = result["attribution_gaps"]
+        if key == "themes" and result.get("checks"):
+            sources[key]["checks"] = result["checks"]
         return rows
     except Exception as exc:
         # Each independent source is a fault boundary. Only the exception class enters the report.

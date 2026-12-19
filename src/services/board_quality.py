@@ -3,6 +3,7 @@
 from collections import Counter
 
 from data_provider.board_daily import supports_daily
+from src.services.board_prices import history_match
 
 
 SOURCE_NAMES = {"closed": "涨停池", "broken": "炸板池", "themes": "概念成分", "news": "归因与公告"}
@@ -34,6 +35,43 @@ def _coverage(run):
         "pools_verified": all(run.get(k) is not None and run["sources"].get(k, {}).get("status") == "ok"
                               for k in ("closed", "broken")),
     }
+
+
+def _diagnostics(run, series, dates):
+    closed = {s["code"] for s in run["stocks"] if s["pool"] == "closed"}
+    windows, streaks = [], []
+    for theme in run["themes"]:
+        codes = {m["code"] for m in theme["members"]}
+        if not (codes & closed):
+            continue
+        gaps = theme.get("quote_gaps")
+        complete = theme["complete"] and theme.get("expected") == len(codes)
+        windows.append(dict(name=theme.get("name", theme["id"]), count=len(codes),
+                            ready=bool(complete and theme.get("return_window")), complete=complete,
+                            valid=len(codes) - len(gaps) if gaps is not None else None,
+                            failures=dict(Counter(gaps.values())) if gaps else {}, examples=list(gaps or {})[:3]))
+    for stock in run["stocks"]:
+        code = stock["code"]
+        if code not in closed or (stock.get("streak") or 0) < 2:
+            continue
+        bars = {b["date"]: b for b in series.get(code, {}).get("bars", [])}
+        previous = bars.get(dates[-2]) if len(dates) >= 2 else None
+        anchor = bars.get(dates[-1]) if dates else None
+        status = "missing"
+        if anchor and previous and anchor.get("source") and previous.get("source"):
+            status = "same" if anchor["source"] == previous["source"] else history_match(anchor, previous)
+        streaks.append(dict(code=code, name=stock.get("name"), previous=(previous or {}).get("source"),
+                            current=(anchor or {}).get("source"), status=status))
+    source = run["sources"].get("themes", {})
+    checks = [c for c in source.get("checks", []) if c["status"] != "ok"]
+    if "checks" not in source:
+        for error in source.get("errors", []):
+            if error.endswith(": invalid separate member count"):
+                checks.append(dict(name=error.split(":")[0], status="legacy"))
+    return dict(theme_windows=windows, window_ready=sum(w["ready"] for w in windows),
+                member_checks=checks, streak_sources=streaks,
+                mixed_count=sum(s["status"] not in ("same", "missing") for s in streaks),
+                matched_count=sum(s["status"] == "matched" for s in streaks))
 
 
 def overview(run, series, dates, runs):
@@ -83,7 +121,7 @@ def overview(run, series, dates, runs):
     history = [{"trade_date": day, "run_id": item["id"] if item else None,
                 **(_coverage(item) if item else {})} for day, item in zip(dates, runs)]
     return {
-        **coverage, "sources": sources, "fields": fields, "history": history,
+        **coverage, **_diagnostics(run, series, dates), "sources": sources, "fields": fields, "history": history,
         "price_ok": prices["ok"], "price_missing": prices["missing"], "price_mismatch": prices["mismatch"],
         "references": references, "announcements": len(announcements),
         "window_days": len(dates), "window_missing": window_missing,

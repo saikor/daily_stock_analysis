@@ -4,6 +4,8 @@ from collections import Counter, defaultdict, deque
 from datetime import datetime, time, timedelta, timezone
 from math import isfinite
 
+from src.services.board_prices import history_match
+
 _SHANGHAI = timezone(timedelta(hours=8))
 _MAIN = ("000", "001", "002", "003", "600", "601", "603", "605")
 _TIERS = {"龙头候选": 0, "并列龙头候选": 0, "补涨候选": 1, "梯队前排": 2}
@@ -79,8 +81,13 @@ def _acceleration(stocks, bars, evidence):
         s, prev = stocks[i:i + 2]
         b, ref = bars[i:i + 2]
         if (not _comparable(s, b) or not _comparable(prev, ref) or s.get("break_count") is None
-                or s["streak"] != prev["streak"] + 1 or b["source"] != ref["source"]):
+                or s["streak"] != prev["streak"] + 1):
             return None
+        if b["source"] != ref["source"]:
+            if any(v["source"] != bars[0]["source"] and history_match(bars[0], v) != "matched"
+                   for v in (b, ref)):
+                return None
+            evidence.append(f'按 {bars[0]["source"]} 同批历史核对成交量，跨来源日线的开高低收与成交量均一致。')
         v, base = b["volume_shares"], ref["volume_shares"]
         evidence.append(f'{b["date"]} 首封 {s["first_seal"]}，上一交易日 {prev["first_seal"]}，'
                         f'全日量 {v:,} / {base:,} 股（{v / base:.2%}），加速阈值 ≤ 80%。')
@@ -112,7 +119,9 @@ def _window(theme, bars, dates, code, cutoff):
             or type(change) not in (float, int) or not isfinite(change)):
         return None
     values = [bars.get(d) for d in dates[dates.index(start):]]
-    if (not all(values) or len({b["source"] for b in values}) != 1
+    if (not all(values)
+            or any(b["source"] != values[-1]["source"] and history_match(values[-1], b) != "matched"
+                   for b in values[:-1])
             or not all(_positive(b["close_fen"]) for b in values)
             or any(b.get("pre_close_fen") != a["close_fen"] for a, b in zip(values, values[1:]))):
         return None

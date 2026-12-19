@@ -93,6 +93,51 @@ def _scenario(monkeypatch, patch=None):
     return cur, board_insights.analyze(runs, quotes, dates), runs[-2], runs[-3]
 
 
+def test_failed_batch_and_unrequested_members_have_separate_reasons(monkeypatch):
+    stocks = [dict(code=str(600000 + i), price_fen=1210, pool="closed") for i in range(801)]
+    theme = dict(id="a", complete=True, members=stocks)
+    monkeypatch.setattr(provider, "get_market_now", lambda _: NOW)
+    monkeypatch.setattr(provider.requests, "get", lambda *a, **k: SimpleNamespace(status_code=429))
+    assert provider.closing_quotes(DAY, stocks, [theme]) == {}
+    assert theme["quote_gaps"]["600000"] == "request"
+    assert theme["quote_gaps"]["600100"] == "stopped"
+    assert theme["quote_gaps"]["600800"] == "budget"
+
+
+def test_members_with_unusable_quotes_never_contribute_to_equal_weight(monkeypatch):
+    codes = [str(600000 + i) for i in range(7)]
+    theme = dict(id="a", name="样本", complete=True, expected=7, members=[dict(code=c) for c in codes])
+    content = b"".join([_quote(codes[0]), _quote(codes[1], {6: "0", 30: "20261217091000"}),
+                        _quote(codes[2], {30: "20261217120000"}), _quote(codes[3], {30: "20261216160000"}),
+                        _quote(codes[4]) * 2, _quote(codes[5], {5: "bad"})])
+    monkeypatch.setattr(provider, "get_market_now", lambda _: NOW)
+    monkeypatch.setattr(provider.requests, "get", lambda *a, **k: SimpleNamespace(status_code=200, content=content))
+    monkeypatch.setattr(board_archive, "trading_sessions", lambda *a: DAYS)
+    stock = dict(code=codes[0], name="样本" + codes[0], pool="closed", price_fen=1210)
+    board_archive._attach_quotes(DAY, [stock], [theme])
+    assert "return_window" not in theme and "closing_quote" in stock
+    assert list(theme["quote_gaps"].values()) == ["volume", "early", "date", "duplicate", "invalid", "missing"]
+
+
+@pytest.mark.parametrize("mode", ["matched", "volume", "date", "source", "late", "absent"])
+def test_cross_source_only_uses_confirmed_price_and_volume(monkeypatch, mode):
+    args = _scenario(monkeypatch)
+    prior, latest = args[1]["stocks"]["600000"]["bars"][-2:]
+    latest["source"] = "tencent" if mode != "source" else "sina"
+    proof = dict(prior)
+    if mode == "volume":
+        proof["volume_shares"] += 1
+    if mode == "late":
+        latest["observed_at"] = "2026-12-18T16:40:00+08:00"
+    if mode != "absent":
+        latest["comparison_history"] = {"2026-12-11" if mode == "date" else prior["date"]: proof}
+    card = board_candidates.screen(*args)["600000"]
+    assert card["selected"] == (mode == "matched")
+    assert bool(card["window"]) == (mode == "matched")
+    assert (card["acceleration"] != "未知") == (mode == "matched")
+    assert prior["source"] == "test"
+
+
 def test_frozen_quote_qualifies_with_peer_comparison_and_relay(monkeypatch):
     args = _scenario(monkeypatch)
     row = board_candidates.screen(*args)["600000"]

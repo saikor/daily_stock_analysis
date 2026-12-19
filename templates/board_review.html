@@ -75,6 +75,11 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 #quality td,#sources td{min-width:0;max-width:none;white-space:normal}
 #quality [aria-current]{background:#edf8f5;color:#006359;font-weight:600}
 #quality .missing{background:#fff8eb;color:#864b00}
+#quality .diagnosis{border-top:1px solid var(--border,#dce6e8);padding:4px 0}
+#quality .diagnosis summary span{display:inline-block;font-weight:500;color:#586a7a;margin-left:6px}
+#quality .diagnosis .row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:7px 0;border-bottom:1px solid #edf2f4;font-size:13px}
+#quality .diagnosis .row b{min-width:104px}
+#quality .diagnosis button{padding:4px 0;min-width:155px;text-align:left;color:#00685d;border:0;text-decoration:underline;text-underline-offset:3px}
 #sources td:last-child{width:32%}
 #sources .issue{display:block;color:#864b00}
 @media(max-width:800px){
@@ -138,6 +143,38 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% if q.attribution_issues|length > 3 %}<details><summary>查看 {{ q.attribution_issues|length }} 只缺归因的涨停股</summary>{% endif %}
 {% for s in q.attribution_issues %}<p class="gap"><button type="button" data-drill="{{ s.code }}">归因待核实 · {{ s.code }} {{ s.name or '' }} ↗</button>{{ s.reason }}</p>{% endfor %}
 {% if q.attribution_issues|length > 3 %}</details>{% endif %}
+{% for check in q.member_checks %}
+<p class="gap"><b>{{ check.name }} · 成分数量待核实</b>
+{% if check.status == 'legacy' %}旧版未保存榜单数、独立计数与分页明细。
+{% else %}榜单 {{ check.ranked }} · 独立计数 {{ check.node if check.node is not none else '未取得' }} · 分页行数 {{ check.pages|join(' / ') if check.pages else '未取得' }} · 通过校验 {{ check.verified }} 行。
+{% if check.status == 'conflict' %}数量冲突，整份名单不参与比较。{% else %}名单未核齐，不参与比较。{% endif %}{% endif %}</p>
+{% endfor %}
+{% if q.theme_windows %}
+{% set gaps = {'invalid':'格式或价格异常','duplicate':'重复报价','date':'日期或时间不符','early':'早于收盘','volume':'无有效成交量','missing':'未返回','budget':'超出请求预算','request':'批次失败','stopped':'后续批次停采'} %}
+<details class="diagnosis" id="theme-coverage"><summary>题材等权收益 <span>{{ q.window_ready }}/{{ q.theme_windows|length }} 个题材可比较</span></summary>
+<small>只列出名单中含当日涨停股的题材。成分名单和所有收盘报价均有效时才计算等权收益。</small>
+{% for w in q.theme_windows|sort(attribute='ready') %}
+<div class="row"><b>{{ w.name }}</b>
+{% if w.ready %}<span class="pill">已核齐 {{ w.count }} 只</span>
+{% elif not w.complete %}<span class="pill warn">名单未核齐</span>
+{% elif w.valid is none %}{{ w.count }} 只成分 · 无完整收益，未记录逐股原因
+{% else %}<span class="pill warn">有效报价 {{ w.valid }}/{{ w.count }}</span>
+{% for reason,n in w.failures.items() %}<span>{{ gaps.get(reason,'其他') }} {{ n }} 只</span>{% endfor %}
+{% if w.examples %}<small>缺口示例 {{ w.examples|join('、') }}</small>{% endif %}
+{% endif %}</div>{% endfor %}
+</details>
+{% endif %}
+{% if q.streak_sources %}
+{% set names = {'eastmoney':'东财','tencent':'腾讯','sina':'新浪'} %}
+{% set statuses = {'matched':'同批量价一致','conflict':'同批量价冲突','unknown':'缺同批核验','same':'原始同源','missing':'日线缺失或冲突'} %}
+<details class="diagnosis" id="streak-coverage"><summary>连板股日线来源 <span>{{ q.streak_sources|length }} 只中 {{ q.mixed_count }} 只跨来源，{{ q.matched_count }} 只核对一致</span></summary>
+<small>对照前一交易日与当日。跨来源时，须用当日同批历史核对前一日开高低收与成交量。来源一致仍需核对连板、首封和开板记录。</small>
+{% for row in q.streak_sources %}
+<div class="row"><button type="button" data-drill="{{ row.code }}">{{ row.code }} {{ row.name or '' }} ↗</button>
+<span>{{ names.get(row.previous,row.previous or '未知') }} → {{ names.get(row.current,row.current or '未知') }}</span>
+<span class="pill{% if row.status not in ('same','matched') %} warn{% endif %}">{{ statuses[row.status] }}</span></div>
+{% endfor %}</details>
+{% endif %}
 <details><summary>关键字段与近 {{ q.history|length }} 个交易日覆盖</summary>
 {% if q.stocks %}
 <p>{% for f in q.fields if f.total %}{{ f.label }}缺失 {{ f.missing }}/{{ f.total }}{% if not loop.last %} · {% endif %}{% endfor %}</p>

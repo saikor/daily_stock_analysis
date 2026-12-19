@@ -72,6 +72,29 @@ def providers(monkeypatch):
     return case
 
 
+def test_count_conflicts_and_quote_gaps_are_frozen_by_revision(db, providers, monkeypatch):
+    original = board_themes.fetch_themes
+    check = dict(id="gn_sample", name="样本", ranked=100, node=99, pages=[80, 20], verified=100, status="conflict")
+
+    def themes(day, limit):
+        data = original(day, limit)
+        data["themes"][0]["quote_gaps"] = {"000002": "volume"}
+        return dict(data, checks=[check], errors=["gn_sample: mismatch"])
+
+    monkeypatch.setattr(board_themes, "fetch_themes", themes)
+    first = archive.collect(db, TODAY)
+    assert first["quality"] == "partial"
+    assert archive.collect(db, TODAY)["action"] == "unchanged"
+    check["node"] = 98
+    providers.now += timedelta(hours=1)
+    second = archive.collect(db, TODAY)
+    with db.session_scope() as session:
+        old = repo.detail(session, first["id"])
+        assert old["themes"][0]["quote_gaps"] == {"000002": "volume"}
+        assert old["sources"]["themes"]["checks"][0]["node"] == 99
+        assert repo.detail(session, second["id"])["sources"]["themes"]["checks"][0]["node"] == 98
+
+
 def test_repeated_observation_and_amendment_keep_first_seen(db, providers):
     first = archive.collect(db, TODAY)
     providers.now += timedelta(hours=2)

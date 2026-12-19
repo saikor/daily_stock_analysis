@@ -24,6 +24,19 @@ def _overview(run, series=None):
     return overview(run, series or {}, ["2026-12-14", "2026-12-15"], [None, run])
 
 
+def test_diagnostics_distinguish_unknown_legacy_and_invalid_quotes():
+    run = _run()
+    run["sources"]["themes"]["errors"] = ["gn_a: invalid separate member count"]
+    run["stocks"][0]["streak"] = 2
+    run["themes"][0]["quote_gaps"] = {"000001": "volume"}
+    result = _overview(run)
+    assert result["member_checks"] == [dict(name="gn_a", status="legacy")]
+    assert result["theme_windows"][0]["failures"] == {"volume": 1}
+    assert [t["valid"] for t in result["theme_windows"]] == [0, None]
+    assert result["streak_sources"][0]["status"] == "missing"
+    assert result["mixed_count"] == result["window_ready"] == 0
+
+
 def test_complete_members_only_and_deduplicated_stocks_with_missing_session():
     run = _run()
     original = deepcopy(run)

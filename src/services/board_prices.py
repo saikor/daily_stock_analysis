@@ -14,6 +14,24 @@ from src.repositories import board_archive as repo
 from src.storage import BoardArchiveBar as Bar
 
 logger = logging.getLogger(__name__)
+OHLCV = ("open_fen", "high_fen", "low_fen", "close_fen", "volume_shares")
+
+
+def history_match(anchor, previous):
+    """Only an identical prior session in the anchor's dated response can bridge suppliers."""
+    if (not anchor or not previous or anchor.get("source") not in ("eastmoney", "tencent")
+            or not anchor.get("observed_at", "").startswith(anchor["date"] + "T")
+            or anchor["observed_at"][11:19] < "15:30:00" or previous["date"] >= anchor["date"]
+            or previous.get("observed_at", "")[:10] > anchor["date"]
+            or not previous.get("full_day", True) or not anchor.get("full_day", True)):
+        return "unknown"
+    evidence = anchor.get("comparison_history", {}).get(previous["date"])
+    if not evidence:
+        return "unknown"
+    if not all(type(previous.get(k)) is int and previous[k] > 0 and previous[k] == evidence.get(k)
+               for k in OHLCV):
+        return "conflict"
+    return "matched"
 
 
 def _targets(database, days):
@@ -47,6 +65,13 @@ def _store(database, code, day, price, result):
         bar_day = date.fromisoformat(row["date"])
         if bar_day > day:
             raise ValueError("Future price in history")
+        # Keep at most two prior rows already returned by a symbol-verified request.
+        # Attach to the new day only. Never update yesterday's snapshot or its source.
+        if (bar_day == day and len(rows) > 1 and result.get("code") == code
+                and result["source"] in ("eastmoney", "tencent") and get_market_now("cn").date() == day):
+            row = dict(row, comparison_history={
+                b["date"]: {k: b.get(k) for k in OHLCV} for b in rows[-3:-1] if b["date"] < str(day)
+            })
         values.append({"code": code, "trade_date": bar_day, "source": result["source"],
                        "detail": json.dumps(row, separators=(",", ":"), allow_nan=False)})
     with database.session_scope() as session:
