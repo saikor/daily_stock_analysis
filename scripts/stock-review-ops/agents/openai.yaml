@@ -1,0 +1,4 @@
+interface:
+  display_name: "股票复盘运维"
+  short_description: "跨平台检查复盘服务、采集异常和备份，预演发布及迁移恢复"
+  default_prompt: "使用 $stock-review-ops 只读巡检复盘服务，报告资源占用、最近采集异常及备份完整性。"

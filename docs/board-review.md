@@ -148,3 +148,17 @@ python -m pytest -q -m "not network" tests/test_board_archive.py tests/test_boar
 ```
 
 这些测试使用合成响应和隔离临时库。在线验收另需检查实际交易日、来源是否齐全、公告时间、题材分页总数和重复执行时的 unchanged。不要用当前名单填补历史缺口。
+
+## 可选的复盘运维 Skill
+
+[stock-review-ops](../scripts/stock-review-ops/SKILL.md) 面向已有 stock-review systemd 部署，独立于应用进程。它不创建服务、定时器或远程账号，也不要求客户端常驻。可以直接使用脚本，或将 scripts/stock-review-ops 目录复制到个人技能目录。不要把 SSH 配置、数据库或备份放进仓库。
+
+使用 Python 3.11+ 和 OpenSSH，在仓库根目录执行以下命令。将参数替换为已有 SSH 别名和远端回环 HTTP 端口。
+
+```text
+python scripts/stock-review-ops/scripts/ops.py status --host <alias> --port <port>
+python scripts/stock-review-ops/scripts/ops.py preview --host <alias> --port <port> --base <commit> --build <remote-checkout>
+python -m pytest -q scripts/stock-review-ops/tests
+```
+
+status 只读检查页面、资源、最近采集失败和最新副本。preview 需要本地 Git 基线与远端构建目录，只有明确授权后才运行 apply 或 pack。day 依赖单独维护的项目日检工具，restore 需要 Linux 或 WSL、匹配的依赖和可信迁移包。Windows 使用 WSL 时通过 check.ps1 等兼容入口执行，具体配置和限制见[环境说明](../scripts/stock-review-ops/references/environments.md)与[恢复指引](../scripts/stock-review-ops/references/recovery.md)。
