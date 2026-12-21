@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from src.repositories import board_archive as repo
 from src.services import board_revisions
 from src.services.market_sentiment import SentimentCalendarUnavailable, trading_sessions
-from src.services.board_quality import overview
+from src.services.board_quality import coverage_trend, overview
 
 
 def _snapshot(run):
@@ -236,17 +236,26 @@ def build(session, current, *, practice=False):
         days = trading_sessions(end - timedelta(days=65), end)[-20:]
     except SentimentCalendarUnavailable:
         days = []
-    if not days or days[-1] != end:
+    calendar_ok = bool(days and days[-1] == end)
+    if not calendar_ok:
         days = [end]
     runs = []
+    trend_runs = []
     for day in days[-10:-1]:
         versions = repo.history(session, day=day, limit=None)
         if practice:
             versions = [v for v in versions if v["observed_at"] <= current["observed_at"]]
         header = repo.preferred(versions)
         runs.append(repo.detail(session, header["id"]) if header else None)
-    codes = [s["code"] for s in current["stocks"]]
-    quotes = repo.daily_bars(session, codes, days)
+        if not practice:
+            # A later repair can win the report's general ranking. Measure natural collection separately.
+            natural = repo.preferred([v for v in versions if not v["is_backfill"]])
+            trend_runs.append(repo.detail(session, natural["id"])
+                              if natural and header["is_backfill"] else runs[-1])
+    codes = {s["code"] for s in current["stocks"]}
+    codes.update(s["code"] for run in trend_runs if run and not run["is_backfill"]
+                 for s in run["stocks"] if s["pool"] == "closed" and (s.get("streak") or 0) >= 2)
+    quotes = repo.daily_bars(session, sorted(codes), days)
     if practice:
         # Bars are collected immediately after the run. Later-day repairs belong only in retrospective reports.
         for code, records in quotes.items():
@@ -257,4 +266,7 @@ def build(session, current, *, practice=False):
     result = analyze([*runs, current], quotes, [str(d) for d in days])
     if not practice:
         result["revision"] = board_revisions.build(session, current)
+        result["coverage_trend"] = coverage_trend(
+            [*trend_runs, current], quotes, [str(d) for d in days], calendar_ok=calendar_ok,
+        )
     return result

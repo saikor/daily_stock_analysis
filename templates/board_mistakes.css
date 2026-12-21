@@ -1,0 +1,33 @@
+{% raw %}
+#mistakeTools{margin-bottom:15px;padding:14px 18px}
+#grades button{border:0;background:#f2f6f8;font-weight:600}
+#grades button[aria-pressed=true]{background:var(--teal);color:#fff}
+#mistakeFilters{margin:12px 0 8px}
+#mistakeFilters input{flex:1 1 170px}
+#mistakeList.panel{padding:0;overflow:auto;max-height:max(320px,calc(100vh - 350px))}
+#mistakeDetail,.decisionCard{overflow-wrap:anywhere}
+.compareLabel{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:13px;margin-top:15px}
+.compareLabel select{flex:1 1 230px;color:var(--ink)}
+.decisionPair{display:flex;flex-wrap:wrap;gap:14px;margin-top:15px}
+.decisionPair>*{flex:1 1 285px;min-width:0}
+.decisionCard{border:1px solid var(--border);border-radius:9px;padding:14px;height:100%}
+.decisionCard h3,.decisionCard dt{color:var(--muted);font-size:13px}
+.decisionCard h2{margin-top:8px}
+.verdict{background:#f1f6f8;border-radius:7px;padding:10px;margin-top:10px}
+.decisionCard dl,.loggrid .decisionCard dl{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px;padding:12px 0 0}
+.decisionCard dd{white-space:pre-wrap}
+.retrying .wrap{max-width:1100px}
+.retrying .picker{display:none}
+.retrying #intro{margin:16px 0;padding:12px;color:var(--teal)}
+.retrying .layout{grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr)}
+@media(max-width:900px){nav{gap:2px}nav button{padding-inline:6px}}
+@media(max-width:730px){
+ #mistakeList.panel{max-height:204px}
+ #mistakeFilters select{flex:1 1 42%}
+ #mistakeFilters input{flex-basis:65%}
+ #grades button{flex:auto;padding:6px;font-size:13px}
+ .retrying .layout{grid-template-columns:minmax(0,1fr)}
+ nav{gap:0}nav button{font-size:13px;padding-inline:2px}
+}
+@media(max-width:360px){nav button{font-size:12px;padding-inline:1px}}
+{% endraw %}

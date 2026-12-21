@@ -102,6 +102,11 @@ def test_insights_use_requested_revision_and_preserve_missing_history(archive):
     assert response.status_code == 200
     data = response.json()
     quality = data["quality_overview"]
+    trend = data["coverage_trend"]
+    assert trend["counts"] == {"natural": 1, "backfill": 0, "missing": 1}
+    assert trend["days"][-1]["run_id"] == rid
+    assert trend["days"][-1]["ready"] == 0 and trend["days"][-1]["windows"] == 1
+    assert "coverage_trend" not in quality
     assert quality["theme_matched"] == 1 and quality["theme_total"] == 1
     assert quality["price_missing"] == 1 and quality["references"] == 0
     assert quality["history"][-1]["run_id"] == rid
@@ -151,6 +156,33 @@ def test_insights_link_prior_session_and_exclude_future_prices(archive):
     assert stock["bars"][0]["observed_at"]
 
 
+def test_trend_prefers_natural_history_pins_selected_backfill_and_skips_practice(archive, tmp_path):
+    from src.services import board_insights, board_report
+
+    client, db = archive
+    natural = _save(db, day=PREVIOUS, incomplete=True)
+    observed = datetime.fromisoformat(f"{DAY}T17:00:00+08:00")
+    repaired = repo.save(db, PREVIOUS, observed, {
+        "closed": {"status": "ok"}, "broken": {"status": "ok"},
+        "themes": {"status": "no_historical_membership"},
+    }, [], [], [])["id"]
+    selected = _save(db)
+    _save(db, incomplete=True)
+    result = client.get(f"{BASE}/runs/{selected}/insights").json()
+    assert result["run_ids"] == [repaired, selected]
+    assert [r["run_id"] for r in result["coverage_trend"]["days"]] == [natural, selected]
+    pinned = client.get(f"{BASE}/runs/{repaired}/insights").json()["coverage_trend"]
+    assert pinned["days"] == [{"trade_date": str(PREVIOUS), "run_id": repaired, "kind": "backfill"}]
+    with db.session_scope() as session:
+        view = board_insights.build(session, repo.detail(session, selected), practice=True)
+        assert "coverage_trend" not in view
+    html = client.get(f"{BASE}/report?run_id={selected}").text
+    assert 'id="coverage-trend"' in html and f'?run_id={natural}#quality' in html
+    board_report.export(db, tmp_path, rebuild=True)
+    offline = (tmp_path / f"{DAY}-{selected}.html").read_text(encoding="utf-8")
+    assert f'{PREVIOUS}-{natural}.html#quality' in offline
+
+
 def test_same_session_revision_uses_only_immediately_previous_batch(archive):
     client, db = archive
     _save(db, day=PREVIOUS)
@@ -179,10 +211,54 @@ def test_html_prefers_usable_version_and_allows_explicit_version(archive):
     assert response.text != client.get(f"{BASE}/report?run_id={latest}").text
 
 
+def test_role_replay_never_embeds_next_batch_until_explicit_reveal(archive, monkeypatch):
+    from src.services import board_replay
+
+    client, db = archive
+    monkeypatch.setattr(board_replay, "trading_sessions", lambda start, end: [PREVIOUS, DAY] if end == DAY else [end])
+    monkeypatch.setattr(board_replay, "get_market_now",
+                        lambda market: datetime.fromisoformat("2026-12-15T22:00:00+08:00"))
+    earlier = _save(db, day=PREVIOUS)
+    url = f"{BASE}/replay?run_id={earlier}"
+    question = client.get(url)
+    assert question.status_code == 200 and question.headers["cache-control"] == "no-store"
+    assert 'id="answer"' not in question.text and str(DAY) not in question.text
+    assert f'replay?run_id={earlier}' in client.get(f"{BASE}/report?run_id={earlier}").text
+    target = _save(db)
+    _save(db, incomplete=True)
+    with monkeypatch.context() as guard:
+        guard.setattr(board_replay, "answer", lambda *a: pytest.fail("Hidden page read an answer"))
+        assert client.get(url).content == question.content
+    reply = client.get(url + "&reveal=true")
+    assert f"{DAY} · #{target}" in reply.text
+    outcomes = json.loads(reply.text.split('id="answer" type="application/json">')[1].split("</script>")[0])
+    assert outcomes["000001"]["status"] == "promoted"
+    assert client.get(url).content == question.content
+
+
+def test_export_refreshes_prior_answer_without_changing_prior_evidence(archive, tmp_path, monkeypatch):
+    from src.services import board_replay, board_report
+
+    _, db = archive
+    monkeypatch.setattr(board_replay, "get_market_now",
+                        lambda market: datetime.fromisoformat("2026-12-15T22:00:00+08:00"))
+    earlier = _save(db, day=PREVIOUS)
+    board_report.export(db, tmp_path)
+    folder = tmp_path / "replay"
+    body = (folder / f"{earlier}.html").read_bytes()
+    result = folder / f"{earlier}-result.html"
+    assert 'id="answer"' not in result.read_text(encoding="utf8")
+    target = _save(db)
+    board_report.export(db, tmp_path)
+    assert (folder / f"{earlier}.html").read_bytes() == body
+    assert f"{DAY} · #{target}" in result.read_text(encoding="utf8")
+    assert f"replay/{target}.html" in (tmp_path / "index.html").read_text(encoding="utf8")
+
+
 def test_empty_archive_or_unknown_id_uses_standard_error(archive):
     client, _ = archive
     assert client.get(f"{BASE}/runs").json() == {"items": []}
-    for path in ("/runs/42", "/runs/42/insights", "/report", "/report?run_id=42"):
+    for path in ("/runs/42", "/runs/42/insights", "/report", "/report?run_id=42", "/replay?run_id=42"):
         response = client.get(BASE + path)
         assert response.status_code == 404
         assert response.json()["error"] == "board_review_run_not_found"
@@ -190,6 +266,7 @@ def test_empty_archive_or_unknown_id_uses_standard_error(archive):
 
 
 @pytest.mark.parametrize("path", [
+    "/replay", "/replay?run_id=0", "/replay?run_id=1&reveal=maybe",
     "/runs?limit=0", "/runs?limit=251", "/runs?day=2026-02-30", "/runs/0",
     "/runs/9223372036854775808", "/report?run_id=-1", "/runs/0/insights", "/runs/9223372036854775808/insights",
 ])
@@ -203,7 +280,7 @@ def test_board_review_routes_are_read_only_and_require_login_when_enabled(archiv
     paths = spec["paths"]
     insights_path = f"{BASE}/runs/{{run_id}}/insights"
     assert {key for key in paths if key.startswith(BASE)} == {
-        f"{BASE}/runs", f"{BASE}/runs/{{run_id}}", insights_path, f"{BASE}/report",
+        f"{BASE}/runs", f"{BASE}/runs/{{run_id}}", insights_path, f"{BASE}/report", f"{BASE}/replay",
     }
     responses = paths[insights_path]["get"]["responses"]
     assert {"401", "404", "422"} <= set(responses)
@@ -215,7 +292,7 @@ def test_board_review_routes_are_read_only_and_require_login_when_enabled(archiv
     assert properties["stocks"]["additionalProperties"]["$ref"].endswith("/BoardReviewStockInsights")
     with monkeypatch.context() as auth:
         auth.setattr("api.middlewares.auth.is_auth_enabled", lambda: True)
-        for path in ("/runs", "/runs/1", "/runs/1/insights", "/report"):
+        for path in ("/runs", "/runs/1", "/runs/1/insights", "/report", "/replay?run_id=1&reveal=true"):
             response = client.get(BASE + path)
             assert response.status_code == 401 and response.json()["error"] == "unauthorized"
     for route, methods in paths.items():

@@ -259,6 +259,8 @@ def test_unavailable_calendar_keeps_only_selected_snapshot(scene, monkeypatch):
     monkeypatch.setattr(insights, "trading_sessions", missing_calendar)
     result = insights.build(SimpleNamespace(scalars=lambda query: []), current)
     assert result["dates"] == [DATES[-1]] and result["run_ids"] == [7]
+    assert not result["coverage_trend"]["calendar_ok"]
+    assert len(result["coverage_trend"]["days"]) == 1
     assert _group(result)["stage"] == "缺少可比记录"
 
 

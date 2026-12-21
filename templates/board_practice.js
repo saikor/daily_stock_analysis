@@ -45,7 +45,7 @@ function guard(work){
 function selectTab(value){
  clearInterval(watchTimer);
  revision++;tab=value;
- for(const name of ["write","live","log","stats"])$(name).hidden=name!==tab;
+ for(const name of ["write","live","log","mistakes","stats"])$(name).hidden=name!==tab;
  document.querySelectorAll("[data-tab]").forEach(b=>{
    if(b.dataset.tab===tab)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
  });
@@ -146,7 +146,7 @@ function choose(c){
  ${c.groups.length?'<div class="block"><div class="between"><h3>题材涨停家数</h3><select id="theme" aria-label="对照题材"></select></div><div id="groupFacts"></div></div>':""}
  <details class="block" id="trace"><summary>${s.selected?"入选依据":"为何未入选"} · ${h(s.role)}${s.reasons.length?"　"+s.reasons.length+" 项限制":""}</summary>
  ${bullets(s.reasons)}${bullets(s.evidence)}
- ${s.contrast?'<button data-stock="'+h(s.contrast)+'">查看同题材对照 · '+h(s.contrast)+'</button>':""}
+ ${!c.retry_of&&s.contrast?'<button data-stock="'+h(s.contrast)+'">查看同题材对照 · '+h(s.contrast)+'</button>':""}
  <small>仅在资格、限价、封板、题材和走势等条件可核实后入选，每题材至多 2 只，合计至多 5 只。</small></details>`;
  if(c.groups.length){
    c.groups.forEach((g,i)=>$("theme").append(new Option((g.kind==="m"?"成分":"归因")+" · "+g.name,i)));
@@ -164,7 +164,7 @@ function setConditions(){
  $("conditions").hidden=skip;
  $("watch").required=$("invalidation").required=!skip;
  $("reasonLabel").textContent=skip?"放弃原因":"判断依据";
- $("save").textContent=skip?"记录本次放弃":"保存并锁定判断";
+ $("save").textContent=active?.retry_of?"保存重做并对比首答":skip?"记录本次放弃":"保存并锁定判断";
 }
 function randomKey(){
  return Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -182,9 +182,11 @@ form.addEventListener("submit",guard(async e=>{
  drafts.set(c.fingerprint,{fields,key});
  $("save").disabled=true;
  try{
-   const saved=await api("attempts",{...fields,run_id:c.run_id,code:c.code,fingerprint:c.fingerprint,request_id:key});
+   const path=c.retry_of?"attempts/"+c.retry_of+"/retry":"attempts";
+   const saved=await api(path,{...fields,run_id:c.run_id,code:c.code,fingerprint:c.fingerprint,request_id:key});
    drafts.delete(c.fingerprint);
    if(active===c){form.reset();setConditions()}
+   if(c.retry_of){showComparison(saved);return}
    await openLog(saved.id);
    message("判断已保存。原始记录已锁定，揭晓后可添加复盘笔记。");
  }finally{$("save").disabled=!active?.next_date}
@@ -192,7 +194,7 @@ form.addEventListener("submit",guard(async e=>{
 function grade(a){
  if(a.call==="skip")return "skip";
  if(!a.outcome)return "pending";
- if(a.outcome.status==="unknown")return "unknown";
+ if(!canRetry(a))return "unknown";
  return (a.outcome.status==="promoted")===(a.call==="yes")?"correct":"wrong";
 }
 function gradeBadge(a){
@@ -250,7 +252,7 @@ function renderEntry(a){
  <label for="note">复盘笔记</label><textarea id="note" rows="3" maxlength="1000" placeholder="观察条件是否出现？哪条证据改变了你的判断？">${h(a.note)}</textarea>
  <button class="primary wide" type="submit">保存复盘笔记</button></form>`:""}
  <div class="between block"><small>${earlier?"重做记录 · 不重复计分":"重做将保留本次记录"}</small>
- <div class="flow">${earlier?`<button data-record="${earlier}">上次判断</button>`:""}<button id="redo">重新练习</button></div></div>`;
+ <div class="flow">${earlier?`<button data-record="${earlier}">上次判断</button>`:retryLink(a)}<button id="redo">按当前资料练习</button></div></div>`;
 }
 async function saveEntry(path,data,notice){
  const id=entry.id,ticket=revision;
@@ -264,6 +266,9 @@ async function saveEntry(path,data,notice){
 }
 function renderStats(){
  const summary=historyData.summary;
+ const pool=historyData.items.filter(a=>!a.previous_id&&a.call!=="skip"&&canRetry(a));
+ $("blindPick").hidden=!pool.length;
+ if(pool.length)$("blindPick").href="?retry="+pool[Math.floor(Math.random()*pool.length)].id;
  $("numbers").innerHTML=Object.entries(summary.by_mode).map(([key,row])=>`<section class="panel">
  <div class="between"><h3>${modes[key]}</h3>${badge("首次判断 "+row.unique+" 条")}</div>
  <div><strong>${row.correct} / ${row.graded}</strong>　判断正确 / 可判定</div>
@@ -276,6 +281,7 @@ function renderStats(){
  empty("尚无统计样本。先保存一次判断，等次日归档后揭晓。");
 }
 {% include "board_watch.js" %}
+{% include "board_mistakes.js" %}
 document.addEventListener("click",guard(async e=>{
  const b=e.target.closest("button");if(!b||b.disabled)return;
  const d=b.dataset;
@@ -283,6 +289,7 @@ document.addEventListener("click",guard(async e=>{
  if(d.attempt){await openLog(Number(d.attempt));return}
  if(d.tab==="write"){selectTab("write");if(!view)await init();return}
  if(d.tab==="log"||b.id==="refresh"){await openLog();return}
+ if(d.tab==="mistakes"){await openMistakes();return}
  if(d.tab==="stats"){
    selectTab("stats");const ticket=revision;
    historyData=await api("attempts");if(ticket===revision)renderStats();return;
@@ -305,7 +312,7 @@ document.addEventListener("click",guard(async e=>{
    }finally{b.disabled=false}
  }
  if(b.id==="acceptUnknown")await saveEntry("reveal?accept_unknown=true",{},"已锁定结果。");
- if(b.id==="redo"){selectTab("write");await openDay(entry.run_id,entry.code);message("重做按当前资料生成新记录，不重复计分。")}
+ if(b.id==="redo"){selectTab("write");await init(entry.run_id,entry.code);message("重做按当前资料生成新记录，不重复计分。")}
 }));
 $("log").addEventListener("submit",guard(async e=>{
  e.preventDefault();if(e.target.id!=="review")return;
@@ -322,14 +329,19 @@ for(const event of ["pointerover","focusin","click"]){
   if(e.target.dataset.bar!==undefined)$("bar-note").textContent=barText(active.bars[Number(e.target.dataset.bar)]);
  });
 }
-async function init(){
+async function init(run,code){
+ const ticket=revision;
  const {items}=await api("days");
+ if(ticket!==revision)return;
  if(!items.length){$("intro").hidden=false;$("intro").textContent="还没有可用的盘后档案。完成首个交易日采集后即可开始。";return}
  $("day").replaceChildren();
  for(const i of items)$("day").append(new Option(i.trade_date+" · #"+i.run_id+(i.is_backfill?" 补采":i.quality==="complete"?"":" 部分"),i.run_id));
  const q=new URLSearchParams(location.search);
  const first=items.find(v=>v.run_id===Number(q.get("run_id")))||items[0];
- await openDay(first.run_id,q.get("code"));
+ await openDay(run||first.run_id,code||q.get("code"));
 }
-if(new URLSearchParams(location.search).get("tab")==="watch")guard(()=>openWatch(false))();
+const params=new URLSearchParams(location.search);
+if(params.has("retry"))guard(()=>openRetry(params.get("retry")))();
+else if(params.get("tab")==="mistakes")guard(openMistakes)();
+else if(params.get("tab")==="watch")guard(()=>openWatch(false))();
 else guard(init)();

@@ -48,6 +48,7 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 .legend span:first-child{color:#bd4037}.legend span:last-child{color:#5b7590}.day span{font-weight:600}
 #origin{display:flex;align-items:center;gap:12px;max-width:100%;flex-wrap:wrap}#origin a{font-size:13px}
 {% include "board_insights.css" %}
+{% include "board_coverage.css" %}
 #revision{margin-top:14px;overflow-wrap:anywhere}
 #revision .line>div{font-size:13px}
 #revision .warning{color:#89510d;font-size:13px}
@@ -76,7 +77,7 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 #quality [aria-current]{background:#edf8f5;color:#006359;font-weight:600}
 #quality .missing{background:#fff8eb;color:#864b00}
 #quality .diagnosis{border-top:1px solid var(--border,#dce6e8);padding:4px 0}
-#quality .diagnosis summary span{display:inline-block;font-weight:500;color:#586a7a;margin-left:6px}
+#quality .diagnosis>summary>span{display:inline-block;font-weight:500;color:#586a7a;margin-left:6px}
 #quality .diagnosis .row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:7px 0;border-bottom:1px solid #edf2f4;font-size:13px}
 #quality .diagnosis .row b{min-width:104px}
 #quality .diagnosis button{padding:4px 0;min-width:155px;text-align:left;color:#00685d;border:0;text-decoration:underline;text-underline-offset:3px}
@@ -126,6 +127,10 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% elif report.quality == "complete" %}<span class="pill">股票池与证据已采集</span>{% else %}<span class="pill warn">部分数据缺失 · 见下方来源</span>{% endif %}
 </div>
 <div id="stats" class="panel stats"></div>
+<div class="line" style="padding:12px 0 0;gap:5px">
+ <a id="role-replay" style="font-weight:600" href="{% if offline %}replay/{{ report.id }}.html{% else %}replay?run_id={{ report.id }}{% endif %}">题材角色跨日回看 →</a>
+ <small>按当日版本看前排、补涨和接力 · 次日结果默认隐藏</small>
+</div>
 {% set q = report.insights.quality_overview %}
 <section id="quality" class="panel pad" aria-label="数据质量概览">
 <div class="line"><h2>数据质量概览</h2><a href="#sources">查看来源与缺口</a></div>
@@ -149,8 +154,8 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% else %}榜单 {{ check.ranked }} · 独立计数 {{ check.node if check.node is not none else '未取得' }} · 分页行数 {{ check.pages|join(' / ') if check.pages else '未取得' }} · 通过校验 {{ check.verified }} 行。
 {% if check.status == 'conflict' %}数量冲突，整份名单不参与比较。{% else %}名单未核齐，不参与比较。{% endif %}{% endif %}</p>
 {% endfor %}
-{% if q.theme_windows %}
 {% set gaps = {'invalid':'格式或价格异常','duplicate':'重复报价','date':'日期或时间不符','early':'早于收盘','volume':'无有效成交量','missing':'未返回','budget':'超出请求预算','request':'批次失败','stopped':'后续批次停采'} %}
+{% if q.theme_windows %}
 <details class="diagnosis" id="theme-coverage"><summary>题材等权收益 <span>{{ q.window_ready }}/{{ q.theme_windows|length }} 个题材可比较</span></summary>
 <small>只列出名单中含当日涨停股的题材。成分名单和所有收盘报价均有效时才计算等权收益。</small>
 {% for w in q.theme_windows|sort(attribute='ready') %}
@@ -175,6 +180,7 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 <span class="pill{% if row.status not in ('same','matched') %} warn{% endif %}">{{ statuses[row.status] }}</span></div>
 {% endfor %}</details>
 {% endif %}
+{% include "board_coverage.html" %}
 <details><summary>关键字段与近 {{ q.history|length }} 个交易日覆盖</summary>
 {% if q.stocks %}
 <p>{% for f in q.fields if f.total %}{{ f.label }}缺失 {{ f.missing }}/{{ f.total }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
@@ -389,6 +395,7 @@ function showSources(){
 }
 document.querySelector('#quality a[href="#sources"]').addEventListener("click",showSources);
 if(location.hash==="#sources")showSources();
+if(location.hash==="#coverage-trend")$("coverage-trend").open=true;
 const barsRow=document.querySelector(".bars");
 if(barsRow){
  const selected=barsRow.querySelector("[aria-current]");

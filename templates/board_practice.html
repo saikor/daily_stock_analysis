@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>打板练习本 · 盘后复盘</title>
-<style>{% include "board_practice.css" %}</style>
+<style>{% include "board_practice.css" %}{% include "board_mistakes.css" %}</style>
 </head>
 <body>
 <header><div class="wrap header">
   <h1><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>打板练习本</h1>
-  <nav aria-label="练习本导航"><button data-tab="write" aria-current="page">写判断</button><button data-tab="live">盘中跟踪</button><button data-tab="log">我的记录</button><button data-tab="stats">复盘统计</button></nav>
+  <nav aria-label="练习本导航"><button data-tab="write" aria-current="page">写判断</button><button data-tab="live">盘中跟踪</button><button data-tab="log">我的记录</button><button data-tab="mistakes">错题回看</button><button data-tab="stats">复盘统计</button></nav>
   <a id="back" href="../board-review/report">返回复盘 ↗</a>
 </div></header>
 <main class="wrap">
@@ -38,7 +38,7 @@
    <div class="panel" id="facts"></div>
    <section class="panel plan" id="decision">
      <h2>我的判断</h2><p id="prompt"></p>
-     <form id="form">
+     <form id="form" autocomplete="off">
        <fieldset class="calls">
          <legend>选择对次日晋级的判断</legend>
          <label><input type="radio" name="call" value="yes" required><span>会晋级</span></label>
@@ -85,8 +85,32 @@
  </div></div>
  <div class="loggrid"><div class="panel" id="records"></div><section id="entry" class="panel"></section></div>
 </section>
+<section id="mistakes" hidden>
+ <div class="toolbar"><h2>错题回看</h2><small>每股每天仅看首答 · 重做不改分 · 失效条件需自行核对</small></div>
+ <div class="panel" id="mistakeTools">
+   <div class="flow" id="grades" role="group" aria-label="首答分类"></div>
+   <div class="flow" id="mistakeFilters">
+     <select id="biasFilter" aria-label="判断偏差"><option value="">全部偏差</option><option value="missed">漏判晋级</option><option value="overestimated">误判晋级</option></select>
+     <select id="tagFilter" aria-label="复盘标签"></select>
+     <select id="roleFilter" aria-label="个人角色"></select>
+     <select id="practiceMode" aria-label="首答模式"><option value="">全部模式</option><option value="plan">盘后计划</option><option value="replay">历史回看</option></select>
+     <input id="logicQuery" type="search" aria-label="搜索股票、题材或判断依据" placeholder="股票、题材或判断依据">
+     <input id="invalidQuery" type="search" aria-label="搜索失效条件" placeholder="失效条件关键词">
+     <button id="resetMistakes">重置</button>
+   </div>
+   <small id="mistakeSummary" role="status"></small>
+ </div>
+ <div class="loggrid">
+   <div id="mistakeList" class="panel"></div>
+   <section class="panel" id="mistakeDetail"></section>
+ </div>
+</section>
+<section id="retryComparison" hidden></section>
 <section id="stats" hidden>
- <div class="toolbar"><h2>复盘统计</h2><a class="button" href="./export" download="board-practice.json">导出脱敏 JSON ↓</a></div>
+ <div class="toolbar"><h2>复盘统计</h2><div class="flow">
+   <a class="button primary" id="blindPick" hidden>随机重做一道已评分首答</a>
+   <a class="button" href="./export" download="board-practice.json">导出脱敏 JSON ↓</a>
+ </div></div>
  <div id="numbers"></div>
  <section class="panel">
    <div class="between"><h2>分组核对</h2><select id="group" aria-label="分组维度">

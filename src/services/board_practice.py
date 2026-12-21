@@ -51,7 +51,7 @@ def _context(run, now):
     }
 
 
-def _visible_evidence(current):
+def visible_evidence(current):
     """Allow historical backfills only through the selected batch's recorded cutoff."""
     cutoff = datetime.fromisoformat(current["observed_at"])
     for item in current["items"]:
@@ -70,7 +70,7 @@ def sheet(session, run_id):
     if current is None:
         raise PracticeError("unknown_run", "找不到该复盘版本。", 404)
     context = _context(current, get_market_now("cn"))
-    current["items"] = list(_visible_evidence(current))
+    current["items"] = list(visible_evidence(current))
     insights = board_insights.build(session, current, practice=True)
     ids = insights["run_ids"]
     previous = archive.detail(session, ids[-2]) if len(ids) > 1 and ids[-2] else None
@@ -175,3 +175,58 @@ def review(session, attempt_id, tag, note):
 def history(session, *, anonymous=False):
     items = book.history(session, anonymous=anonymous)
     return {"items": items, "summary": board_outcome.summarize(items)}
+
+
+def mistakes(session):
+    """Return a private first-call index without personal notes or next-day details."""
+    items = []
+    for attempt in book.first_attempts(session):
+        grade = board_outcome.grade_call(attempt)
+        bias = None
+        if grade == "wrong":
+            bias = "missed" if attempt["call"] == "no" else "overestimated"
+        item = {k: attempt[k] for k in (
+            "id", "name", "code", "trade_date", "mode", "theme", "streak", "role", "tag",
+            "reason", "invalidation", "repeats",
+        )}
+        items.append(dict(item, grade=grade, bias=bias))
+    return {"items": items}
+
+
+def _locked_first(session, attempt_id):
+    row = _attempt(session, attempt_id)
+    if not book.is_first(session, row):
+        raise PracticeError("not_first", "请选择同一交易日、同一股票的首次判断。")
+    outcome = session.get(book.Outcome, attempt_id)
+    if not outcome or json.loads(outcome.result)["status"] not in ("promoted", "broken", "not_closed"):
+        raise PracticeError("not_graded", "仅能重做已揭晓且有明确结果的首答。")
+    return row, outcome
+
+
+def _retry_card(row):
+    # Use the saved market snapshot verbatim, never a newly rebuilt sheet or the personal decision.
+    card = json.loads(row.snapshot)
+    card.pop("fingerprint", None)
+    card.update(mode="replay", retry_of=row.id)
+    card["fingerprint"] = sha256(book.encode(card).encode()).hexdigest()
+    return card
+
+
+def retry_question(session, attempt_id):
+    row, _ = _locked_first(session, attempt_id)
+    return _retry_card(row)
+
+
+def retry(session, attempt_id, decision):
+    """Insert a replay and its inherited, immutable outcome in a single transaction."""
+    first, outcome = _locked_first(session, attempt_id)
+    card = _retry_card(first)
+    if any(decision[k] != card[k] for k in ("code", "run_id", "fingerprint")):
+        raise PracticeError("stale_card", "首答卡片不匹配，请重新打开这道题。")
+    request = dict(decision, retry_of=first.id)
+    now = get_market_now("cn")
+    row = book.save(session, request, card, now)
+    if json.loads(row.decision) != request:
+        raise PracticeError("request_conflict", "该提交编号已用于另一份判断。")
+    book.save_result(session, row.id, outcome.run_id, json.loads(outcome.result), now)
+    return {"first": detail(session, first.id), "retry": detail(session, row.id)}

@@ -122,7 +122,7 @@ def _counts():
     return dict.fromkeys(("total", "unique", "pending", "skip", "unknown", "graded", "correct", "wrong", "repeats"), 0)
 
 
-def _grade(attempt):
+def grade_call(attempt):
     if attempt["call"] == "skip":
         return "skip"
     if attempt["outcome"] is None:
@@ -141,7 +141,7 @@ def summarize(attempts: list[dict]) -> dict:
     seen = set()
     for attempt in sorted(attempts, key=lambda a: a["id"]):
         key = attempt["trade_date"], attempt["code"]
-        grade = "repeats" if key in seen else _grade(attempt)
+        grade = "repeats" if key in seen else grade_call(attempt)
         seen.add(key)
         buckets = [overall, modes[attempt["mode"]]]
         for field, grouped in groups.items():

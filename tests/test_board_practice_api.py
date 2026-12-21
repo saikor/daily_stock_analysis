@@ -155,7 +155,8 @@ def test_empty_archive_and_unknown_references(practice):
     client, _ = practice
     assert client.get(BASE + "/days").json()["items"] == []
     assert client.get(ATTEMPTS).json()["items"] == []
-    for path in (BASE + "/sheets/42", ATTEMPTS + "/42"):
+    assert client.get(BASE + "/mistakes").json() == {"items": []}
+    for path in (BASE + "/sheets/42", ATTEMPTS + "/42", ATTEMPTS + "/42/retry"):
         assert client.get(path).status_code == 404
     _post(client, ATTEMPTS + "/42/reveal", status=404)
     _post(client, ATTEMPTS + "/42/review", {"tag": "题材分歧"}, status=404)
@@ -361,10 +362,120 @@ def test_decision_validation_and_skip(practice):
     assert client.get(ATTEMPTS).json()["summary"]["overall"]["skip"] == 1
 
 
+@pytest.mark.parametrize("call,pool,grade,bias", [
+    ("no", "closed", "wrong", "missed"),
+    ("yes", "broken", "wrong", "overestimated"),
+    ("yes", "closed", "correct", None),
+    ("no", "broken", "correct", None),
+    ("skip", "closed", "skip", None),
+    ("yes", None, "unknown", None),
+])
+def test_first_index_matches_stats_and_blocks_unresolved_retries(practice, call, pool, grade, bias):
+    client, db = practice
+    body = _decision(client, _archive(db), call=call)
+    first = _post(client, ATTEMPTS, body)
+    url = f"{ATTEMPTS}/{first['id']}"
+    index = BASE + "/mistakes"
+    assert client.get(index).json()["items"][0]["grade"] == ("skip" if call == "skip" else "pending")
+    assert client.get(url + "/retry").status_code == 409
+    assert _post(client, url + "/retry", body, status=409)["error"] == "not_graded"
+    db.now = _at(MONDAY)
+    revised = _archive(db, observed=_at(FRIDAY, "19:00"))
+    later = _post(client, ATTEMPTS, _decision(client, revised, request_id="new-record"))
+    assert later["mode"] == "replay"
+    _archive(db, MONDAY, pool=pool)
+    _post(client, url + "/reveal?accept_unknown=true")
+    _post(client, f"{ATTEMPTS}/{later['id']}/reveal")
+    response = client.get(index)
+    assert "no-store" in response.headers["cache-control"]
+    item, = response.json()["items"]
+    assert (item["id"], item["mode"], item["repeats"]) == (first["id"], "plan", 1)
+    assert (item["grade"], item["bias"]) == (grade, bias)
+    assert item["invalidation"] == body["invalidation"] and item["reason"] == body["reason"]
+    assert not {"card", "outcome", "watch", "note", "call"}.intersection(item)
+    assert client.get(ATTEMPTS).json()["summary"]["overall"][grade] == 1
+    assert client.get(f"{ATTEMPTS}/{later['id']}/retry").json()["error"] == "not_first"
+    question = client.get(url + "/retry")
+    if grade == "unknown":
+        assert question.status_code == 409
+        assert _post(client, url + "/retry", body, status=409)["error"] == "not_graded"
+    elif call == "skip":
+        redo = dict(body, request_id="after-skip", call="yes", fingerprint=question.json()["fingerprint"])
+        _post(client, url + "/retry", redo)
+        counts = client.get(ATTEMPTS).json()["summary"]["overall"]
+        assert counts["skip"] == 1 and counts["graded"] == 0 and counts["repeats"] == 2
+    else:
+        assert question.is_success
+
+
+def test_blind_retry_freezes_both_versions_and_preserves_personal_review(practice, monkeypatch):
+    client, db = practice
+    body = _decision(client, _archive(db), call="no")
+    url = f"{ATTEMPTS}/{_post(client, ATTEMPTS, body)['id']}"
+    db.now = _at(MONDAY)
+    locked = _archive(db, MONDAY)
+    _post(client, url + "/reveal")
+    original = _post(client, url + "/review", {"tag": "角色判错", "note": "私密复盘"})
+    _bar(db, FRIDAY)
+    _archive(db, MONDAY, observed=_at(MONDAY, "19:00"), pool="broken")
+    db.now = _at(TUESDAY)
+    monkeypatch.setattr("src.services.board_practice.sheet", lambda *args: pytest.fail("rebuilt sheet"))
+    path = url + "/retry"
+    response = client.get(path)
+    assert "no-store" in response.headers["cache-control"] and "私密" not in response.text
+    card = response.json()
+    assert card == dict(original["card"], mode="replay", retry_of=original["id"], fingerprint=card["fingerprint"])
+    assert not {"outcome", "call", "note", "decision", "tag", "invalidation"}.intersection(card)
+    assert card["fingerprint"] != body["fingerprint"]
+    redo = dict(body, request_id="new-answer", fingerprint=card["fingerprint"], call="yes", reason="私密重做")
+    for change in ({"code": "000002"}, {"run_id": locked}, {"fingerprint": body["fingerprint"]}):
+        assert _post(client, path, {**redo, **change}, status=409)["error"] == "stale_card"
+    _post(client, path, dict(redo, request_id=body["request_id"]), status=409)
+    _post(client, path, dict(redo, retry_of=1), status=422)
+    _post(client, path, dict(redo, watch=""), status=422)
+    assert len(client.get(ATTEMPTS).json()["items"]) == 1
+    saved = _post(client, path, redo)
+    assert saved == _post(client, path, redo)
+    assert _post(client, path, dict(redo, call="no"), status=409)["error"] == "request_conflict"
+    retry = saved["retry"]
+    assert retry["mode"] == "replay" and retry["card"] == card and retry["call"] == "yes"
+    assert retry["id"] != original["id"] and not retry["note"] and not retry["tag"]
+    assert retry["outcome"] == dict(original["outcome"], revealed_at=retry["outcome"]["revealed_at"])
+    assert retry["outcome"]["run_id"] == locked and retry["outcome"]["status"] == "promoted"
+    assert original == saved["first"] == client.get(url).json()
+    summary = client.get(ATTEMPTS).json()["summary"]
+    assert summary["overall"]["wrong"] == 1 and summary["overall"]["correct"] == 0
+    assert summary["by_mode"]["replay"]["repeats"] == 1
+    assert client.get(BASE + "/mistakes").json()["items"][0]["tag"] == "角色判错"
+    assert "私密" not in client.get(BASE + "/export").text
+
+
+def test_retry_rolls_back_when_outcome_cannot_be_saved(practice, monkeypatch):
+    from src.services import board_practice as service
+
+    client, db = practice
+    body = _decision(client, _archive(db))
+    first = _post(client, ATTEMPTS, body)
+    db.now = _at(MONDAY)
+    _archive(db, MONDAY)
+    _post(client, f"{ATTEMPTS}/{first['id']}/reveal")
+    before = client.get(ATTEMPTS).json()
+    card = client.get(f"{ATTEMPTS}/{first['id']}/retry").json()
+
+    def fail(*args):
+        raise service.PracticeError("save_failed", "write failed")
+
+    monkeypatch.setattr(service.book, "save_result", fail)
+    redo = dict(body, request_id="rollback-test", fingerprint=card["fingerprint"])
+    _post(client, f"{ATTEMPTS}/{first['id']}/retry", redo, status=409)
+    assert client.get(ATTEMPTS).json() == before
+
+
 def test_all_writes_require_explicit_header_and_reject_cross_origin(practice):
     client, db = practice
     body = _decision(client, _archive(db))
-    for path, data in ((ATTEMPTS, body), (ATTEMPTS + "/1/reveal", {}), (ATTEMPTS + "/1/review", {"tag": "其他"})):
+    for path, data in ((ATTEMPTS, body), (ATTEMPTS + "/1/reveal", {}), (ATTEMPTS + "/1/review", {"tag": "其他"}),
+                       (ATTEMPTS + "/1/retry", body)):
         for headers in ({}, {**HEADERS, "Origin": "http://testserver.example.org"}, {**HEADERS, "Origin": "null"}):
             assert client.post(path, json=data, headers=headers).status_code == 403
     assert not client.get(ATTEMPTS).json()["items"]
@@ -375,11 +486,12 @@ def test_all_writes_require_explicit_header_and_reject_cross_origin(practice):
 def test_book_and_personal_data_require_login_when_enabled(practice, monkeypatch):
     client, _ = practice
     monkeypatch.setattr("api.middlewares.auth.is_auth_enabled", lambda: True)
-    for path in ("/book", "/days", "/sheets/1", "/attempts", "/attempts/1", "/export", "/watch"):
+    for path in ("/book", "/days", "/sheets/1", "/attempts", "/attempts/1", "/export", "/watch",
+                 "/mistakes", "/attempts/1/retry"):
         response = client.get(BASE + path)
         assert response.status_code == 401 and response.json()["error"] == "unauthorized"
     assert client.post(BASE + "/watch", headers=HEADERS).status_code == 401
-    for path in ("", "/1/reveal", "/1/review"):
+    for path in ("", "/1/reveal", "/1/review", "/1/retry"):
         assert client.post(ATTEMPTS + path, json={}, headers=HEADERS).status_code == 401
 
 

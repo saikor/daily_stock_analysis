@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from src.services.board_quality import overview
+from src.services.board_quality import coverage_trend, overview
 
 
 def _run():
@@ -35,6 +35,83 @@ def test_diagnostics_distinguish_unknown_legacy_and_invalid_quotes():
     assert [t["valid"] for t in result["theme_windows"]] == [0, None]
     assert result["streak_sources"][0]["status"] == "missing"
     assert result["mixed_count"] == result["window_ready"] == 0
+
+
+def _trend(run, quotes=None):
+    return coverage_trend([run], quotes or {}, ["2026-12-14", "2026-12-15"], calendar_ok=True)["days"][0]
+
+
+def test_trend_preserves_gaps_and_does_not_treat_backfill_as_natural():
+    backfill = dict(_run(), id=2, is_backfill=True)
+    dates = ["2026-12-11", "2026-12-14", "2026-12-15"]
+    trend = coverage_trend([backfill, None, _run()], {}, dates, calendar_ok=True)
+    assert trend["counts"] == {"backfill": 1, "missing": 1, "natural": 1}
+    first, gap, selected = trend["days"]
+    assert first == {"trade_date": dates[0], "kind": "backfill", "run_id": 2}
+    assert gap == {"trade_date": dates[1], "kind": "missing", "run_id": None}
+    assert selected["matched"] == 1 and selected["stocks"] == 2
+
+
+def test_trend_separates_no_sample_missing_source_and_measured_zero():
+    run = _run()
+    empty = _trend(dict(run, stocks=[], closed=0, broken=0))
+    assert empty["matched"] is empty["ready"] is empty["same"] is None
+    assert empty["windows"] == empty["streaks"] == empty["stocks"] == 0
+    unlisted = _trend(dict(run, themes=[]))
+    assert unlisted["matched"] is unlisted["complete"] is unlisted["issues"] is None
+    run["themes"] = [dict(run["themes"][0], members=[{"code": "000003"}])]
+    zero = _trend(run)
+    assert zero["matched"] == 0 and zero["stocks"] == 2 and zero["ready"] is None
+    run["stocks"][0]["streak"] = None
+    assert _trend(run)["unknown_streaks"] == 1
+
+
+def test_trend_deduplicates_failed_themes_and_quote_codes_but_counts_each_window():
+    run = _run()
+    run["sources"]["themes"]["checks"] = [
+        dict(id="c", name="重叠异常", status="incomplete"),
+        dict(id="d", name="被拒绝的名单", status="conflict"),
+    ]
+    for theme in run["themes"][:2]:
+        theme["quote_gaps"] = {"000001": "volume"}
+    run["themes"].append(dict(id="e", complete=True, expected=1, members=[{"code": "000001"}]))
+    original = deepcopy(run)
+    trend = _trend(run)
+    assert run == original
+    assert trend["complete"] == 3 and len(trend["issues"]) == 2
+    assert trend["matched"] == 1 and trend["windows"] == 3 and trend["ready"] == 0
+    assert trend["window_reasons"] == {"quotes": 2, "unrecorded": 1}
+    assert trend["quote_reasons"] == {"volume": 1}
+    run["themes"][1]["quote_gaps"]["000001"] = "missing"
+    assert _trend(run)["quote_reasons"] == {"conflict": 1}
+    run["themes"][2]["members"] = [{"code": "000001"}]
+    assert _trend(run)["window_reasons"]["incomplete"] == 1
+
+
+def test_trend_uses_each_days_streaks_and_a_strictly_adjacent_price_pair():
+    run = _run()
+    run["stocks"][0].update(streak=2, price_fen=1040)
+    fields = dict(open_fen=950, low_fen=940, high_fen=980, close_fen=980, volume_shares=1800)
+    previous = dict(fields, date="2026-12-14", source="eastmoney", observed_at="2026-12-14T16:00:00")
+    current = dict(fields, date="2026-12-15", source="tencent", observed_at="2026-12-15T16:00:00",
+                   close_fen=1040, high_fen=1040)
+    quotes = {"000001": [previous, current, dict(current, date="2026-12-16")]}
+    assert _trend(run, quotes)["sources"] == {"unknown": 1}
+    current["comparison_history"] = {"2026-12-14": dict(fields)}
+    matched = _trend(run, quotes)
+    assert matched["same"] == 0 and matched["sources"] == {"matched": 1}
+    previous["volume_shares"] += 1
+    assert _trend(run, quotes)["sources"] == {"conflict": 1}
+    previous["source"] = "tencent"
+    assert _trend(run, quotes)["same"] == 1
+    days = ["2026-12-14", "2026-12-15", "2026-12-16"]
+    prior, today = coverage_trend([run, _run()], quotes, days, calendar_ok=True)["days"]
+    assert prior["same"] == 1 and today["same"] is None
+    current["close_fen"] += 1
+    assert _trend(run, quotes)["sources"] == {"missing": 1}
+    current["close_fen"] -= 1
+    previous["date"] = "2026-12-11"
+    assert _trend(run, quotes)["sources"] == {"missing": 1}
 
 
 def test_complete_members_only_and_deduplicated_stocks_with_missing_session():

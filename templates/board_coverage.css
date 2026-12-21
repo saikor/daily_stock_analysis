@@ -1,0 +1,36 @@
+{% raw %}
+#coverage-trend{scroll-margin-top:12px}
+#coverage-trend .trend-day .trend-grid,.trend-head{display:grid;grid-template-columns:1.05fr 1.12fr repeat(3,1fr);align-items:center;gap:12px}
+.trend-head{margin-top:12px;font-size:13px;background:#f1f5f7;color:#496273;padding:8px 14px}
+.trend-day,.trend-absent{border-bottom:1px solid #e4ebef;font-size:13px}
+#coverage-trend .trend-day summary{list-style:none;padding:10px 14px}
+#coverage-trend .trend-day summary:hover{background:#e7f5f2}
+.trend-day summary::-webkit-details-marker{display:none}
+#coverage-trend .trend-day summary span{margin:0;color:inherit;font-weight:inherit}
+.trend-date:before{content:"▸";display:inline-block;width:15px;color:#007769}
+.trend-day[open] .trend-date:before{content:"▾"}
+.trend-lists .warn{padding:1px 5px;border-radius:4px}
+#coverage-trend .trend-lists .warn{color:#905404;margin-left:5px}
+#coverage-trend .trend-metric{display:flex;align-items:center;gap:8px}
+.trend-metric small{display:none}
+.trend-metric b{min-width:50px}
+.trend-track{background:#dce7ea;height:6px;max-width:130px;flex:1;border-radius:5px;overflow:hidden}
+.trend-track i{display:block;background:#008274;height:100%}
+.trend-metric:nth-child(4) i{background:#387aa2}
+.trend-metric:nth-child(5) i{background:#7964ae}
+.trend-detail{padding:4px 22px 12px;background:#f7fafb;font-weight:400}
+.trend-detail a{display:inline-block;margin-top:6px}
+.trend-absent{color:#627786;padding:6px 14px;background:#fafbfc}
+@media(max-width:940px){
+ .trend-head{display:none}
+ #coverage-trend .trend-day summary{padding:10px}
+ #coverage-trend .trend-day .trend-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px 4px}
+ .trend-date,.trend-lists{grid-column:span 3}
+ .trend-lists{text-align:right}
+ #coverage-trend .trend-metric{display:flex;flex-direction:column;align-items:stretch;grid-column:span 2;gap:2px}
+ .trend-metric small{display:block}
+ .trend-track{flex:auto;max-width:none;margin-right:5px}
+ .trend-detail{padding:4px 10px 10px}
+}
+@media(max-width:370px){.trend-day,.trend-absent{font-size:12px}.trend-date:before{width:10px}}
+{% endraw %}

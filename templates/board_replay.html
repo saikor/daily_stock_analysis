@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{ view.day }} · 题材角色跨日回看</title>
+<style>{% include "board_replay.css" %}</style>
+</head>
+<body>
+<header><div class="wrap line">
+ <div><a id="report" href="{% if offline %}../{{ view.day }}-{{ view.id }}.html{% else %}report?run_id={{ view.id }}{% endif %}">← 返回涨停复盘</a>
+ <h1>题材角色跨日回看</h1></div>
+ <div class="stamp">{{ view.day }}　#{{ view.id }}<small>上海时间 {{ view.observed[11:19] }} 采集</small></div>
+</div></header>
+<main class="wrap">
+{% if view.notice %}<p class="notice">{{ view.notice }}</p>{% endif %}
+{% if view.frames %}
+<div id="controls" class="line">
+ <div class="filters">
+  <div class="tabs" role="group" aria-label="题材口径"><button data-kind="m">概念成分</button><button data-kind="r">涨停归因</button></div>
+  <select id="topic" aria-label="选择回看题材"></select>
+ </div>
+ <div class="filters">
+  <select id="anchor" aria-label="切换回看截止日"></select>
+  <a id="toggle" class="action" href="{% if offline %}{{ view.id }}{% if not answer %}-result{% endif %}.html{% else %}?run_id={{ view.id }}{% if not answer %}&amp;reveal=true{% endif %}{% endif %}">{% if answer %}隐藏次日结果{% else %}揭晓下一交易日 →{% endif %}</a>
+ </div>
+</div>
+<div id="state" class="line">
+{% if not answer %}
+ <div><b>当时证据</b>　先找出前排和后封首板，再判断谁能接力。</div><span>次日结果未加载</span>
+{% elif answer.notice %}
+ <div><b>暂不能揭晓</b>　{{ answer.day or '' }} {{ answer.notice }}</div>
+{% else %}
+ <div><b>{{ answer.day }} · #{{ answer.id }} 已揭晓</b>　<span id="tally"></span></div>
+ <span>只核对截止日封板股{% if answer.quality == 'partial' %} · 次日数据部分缺失{% endif %}</span>
+{% endif %}
+</div>
+<div class="layout">
+ <section class="panel">
+  <div class="pad line"><div><h2 id="heading">题材轨迹</h2><p id="subtitle"></p></div>
+   <input id="find" type="search" placeholder="查找名称或代码" aria-label="查找名称或代码" autocomplete="off">
+  </div>
+  <div class="scroll" tabindex="0" aria-label="横向滚动查看各交易日">
+   <table aria-label="逐股题材角色与封板轨迹"><thead id="axis"></thead><tbody id="grid"></tbody></table>
+  </div>
+  <p id="empty" class="pad" hidden></p>
+  <div id="relay" hidden><b>接力对照</b><p></p></div>
+  <p id="guide">点击带颜色的格子查看当天依据。未入池只代表两池未见，不能据此认定断板或跌幅。</p>
+ </section>
+ <aside class="panel pad" id="detail" aria-live="polite"></aside>
+</div>
+<details class="panel pad"><summary>日期、角色和缺口怎么看？</summary>
+<p>最多展示 5 个连续交易日。截止日固定为你打开的版本，之前每天取当日自然采集中的优选版，缺档不前移。切换截止日会重置揭晓状态。离线版反映导出时的存档。</p>
+<p>成分按题材编号、归因按完整关键词分别回看。名单不完整或涨幅档位不明时不确认龙头和补涨，同词归因只描述封板顺序。单元格中的未匹配表示当天未在这一组观察到该股。若题材本身缺失，显示缺题材。</p>
+<p>角色按各版采集时可见的股票池、消息和日线重算。晚于该版本的补录不参与判定，可能与事后复盘页不同。候选只描述同档相对位置，先封不证明带动。</p>
+<p>揭晓使用下一交易日的自然优选版。续板需要板数衔接，炸板需核实未封池，两池之外要有成交证据才能确认未封。缺少有效证据或记录冲突时保留未知。结果不表示可成交性或策略收益，不写入练习本。</p>
+</details>
+<script id="frames" type="application/json">{{ view.frames | tojson }}</script>
+{% if answer and answer.outcomes is defined %}<script id="answer" type="application/json">{{ answer.outcomes | tojson }}</script>{% endif %}
+<script>
+"use strict";
+const offline={{ offline | tojson }};
+{% include "board_replay.js" %}
+</script>
+{% endif %}
+</main>
+</body></html>

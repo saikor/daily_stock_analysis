@@ -74,6 +74,71 @@ def _diagnostics(run, series, dates):
                 matched_count=sum(s["status"] == "matched" for s in streaks))
 
 
+def _trend_day(run, quotes, dates):
+    """Use this day's own pools and adjacent trading sessions, never the cutoff's stock list."""
+    series = {}
+    for stock in run["stocks"]:
+        if stock["pool"] != "closed" or (stock.get("streak") or 0) < 2:
+            continue
+        code = stock["code"]
+        bars = [b for b in quotes.get(code, []) if b["date"] in dates]
+        if stock.get("price_fen") and any(
+                b["date"] == dates[-1] and b.get("close_fen") == stock["price_fen"] for b in bars):
+            series[code] = {"bars": bars}
+    diagnostics = _diagnostics(run, series, dates)
+    coverage = _coverage(run)
+    source = run["sources"].get("themes", {})
+    issues = {c.get("id") or c["name"]: {"name": c["name"], "status": c["status"]}
+              for c in diagnostics["member_checks"]}
+    complete = 0
+    missing_quotes = {}
+    closed = {s["code"] for s in run["stocks"] if s["pool"] == "closed"}
+    for theme in run["themes"]:
+        codes = {m["code"] for m in theme["members"]}
+        if not theme["complete"] or theme.get("expected") != len(codes):
+            issues.setdefault(theme["id"], {"name": theme.get("name", theme["id"]), "status": "incomplete"})
+            continue
+        complete += 1
+        if not theme.get("return_window") and not codes.isdisjoint(closed):
+            for code, reason in (theme.get("quote_gaps") or {}).items():
+                if code in codes:
+                    missing_quotes[code] = reason if missing_quotes.get(code, reason) == reason else "conflict"
+
+    windows = diagnostics["theme_windows"]
+    streaks = Counter(s["status"] for s in diagnostics["streak_sources"])
+    reasons = Counter("incomplete" if not w["complete"] else "quotes" if w["failures"] else "unrecorded"
+                      for w in windows if not w["ready"])
+    # Without a usable list, absence of a match does not establish zero coverage.
+    known = bool(run["themes"] or issues or source.get("status") == "ok")
+    return {
+        "pools_verified": coverage["pools_verified"], "stocks": coverage["stocks"],
+        "matched": coverage["theme_matched"] if coverage["theme_total"] else None,
+        "theme_status": source.get("status", "unknown"), "complete": complete if known else None,
+        "issues": list(issues.values()) if issues or source.get("status") == "ok" or "checks" in source else None,
+        "windows": len(windows), "ready": diagnostics["window_ready"] if windows else None,
+        "window_reasons": dict(reasons), "quote_reasons": dict(Counter(missing_quotes.values())),
+        "streaks": sum(streaks.values()), "sources": dict(streaks),
+        "same": streaks["same"] if streaks and len(dates) == 2 else None,
+        "closed_known": run.get("closed") is not None,
+        "unknown_streaks": sum(s["pool"] == "closed" and not s.get("streak") for s in run["stocks"]),
+    }
+
+
+def coverage_trend(runs, quotes, sessions, *, calendar_ok):
+    """One row per aligned market session. Backfills and gaps carry no inferred metrics."""
+    rows = []
+    start = len(sessions) - len(runs)
+    for i, run in enumerate(runs, start):
+        kind = "missing" if run is None else "backfill" if run.get("is_backfill") else "natural"
+        row = {"trade_date": sessions[i], "kind": kind, "run_id": run["id"] if run else None}
+        if kind == "natural":
+            row.update(_trend_day(run, quotes, sessions[max(0, i - 1):i + 1]))
+        rows.append(row)
+    counts = Counter(r["kind"] for r in rows)
+    return {"days": rows, "calendar_ok": calendar_ok,
+            "counts": {k: counts[k] for k in ("natural", "backfill", "missing")}}
+
+
 def overview(run, series, dates, runs):
     """Archive status is frozen. Daily-bar completeness is derived from the present local DB."""
     coverage = _coverage(run)

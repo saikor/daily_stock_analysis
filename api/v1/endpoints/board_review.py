@@ -47,6 +47,17 @@ def get_insights(run_id: int = Path(ge=1, le=_MAX_RUN_ID), session: Session = De
     return board_insights.build(session, _read(session, run_id))
 
 
+@router.get("/replay", response_class=HTMLResponse, responses=_NOT_FOUND)
+def get_replay(
+    run_id: int = Query(ge=1, le=_MAX_RUN_ID), reveal: bool = False, session: Session = Depends(get_db),
+) -> HTMLResponse:
+    """Review a fixed revision. Only an explicit reveal reads the following session."""
+    return HTMLResponse(
+        board_report.render_replay(session, _read(session, run_id), reveal=reveal),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.get("/report", response_class=HTMLResponse, responses=_NOT_FOUND)
 def get_report(
     run_id: int | None = Query(None, ge=1, le=_MAX_RUN_ID), session: Session = Depends(get_db),

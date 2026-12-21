@@ -81,6 +81,21 @@ def attempts(session: Database) -> dict:
     return service.history(session)
 
 
+@router.get("/mistakes")
+def mistakes(session: Database) -> dict:
+    return service.mistakes(session)
+
+
+@router.get("/attempts/{attempt_id}/retry")
+def retry_question(attempt_id: Key, session: Database) -> dict:
+    return _call(session, service.retry_question, attempt_id)
+
+
+@router.post("/attempts/{attempt_id}/retry")
+def retry(attempt_id: Key, decision: PracticeDecision, session: Database) -> dict:
+    return _call(session, service.retry, attempt_id, decision.model_dump(), write=True)
+
+
 @router.get("/attempts/{attempt_id}")
 def attempt(attempt_id: Key, session: Database) -> dict:
     return _call(session, service.detail, attempt_id)

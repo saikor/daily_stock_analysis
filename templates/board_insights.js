@@ -48,6 +48,7 @@ function drawRotation(){
    lens.dataset.kind=kind;
  }
  lens.value=g.key;
+ $("role-replay").hash=new URLSearchParams({theme:g.key}).toString();
  const notable=available.filter(a=>a.yesterday.length>=3&&last(a)!=null&&last(a)<a.yesterday.length);
  const picks=[...new Set([...available.slice(0,4),...notable,...available])].slice(0,8);
  $("quick").innerHTML=picks.map(a=>`<button data-focus="${h(a.key)}" aria-pressed="${a.key===g.key}">${h(a.name)}<strong>${h(last(a))}</strong></button>`).join("");

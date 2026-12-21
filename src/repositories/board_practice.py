@@ -3,7 +3,7 @@
 from datetime import date, timezone
 import json
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from src.repositories.board_archive import SHANGHAI
@@ -20,6 +20,28 @@ def _stamp(dt):
 
 def by_key(session, request_id):
     return session.scalar(select(Attempt).where(Attempt.request_id == request_id))
+
+
+def first_attempts(session):
+    """Group before filtering, including a skip, even across modes and archive revisions."""
+    groups = select(
+        func.min(Attempt.id).label("first_id"), func.count().label("attempts"),
+    ).group_by(Attempt.trade_date, Attempt.code).subquery()
+    query = (select(Attempt, Outcome, groups.c.attempts)
+             .join(groups, groups.c.first_id == Attempt.id)
+             .outerjoin(Outcome, Outcome.attempt_id == Attempt.id)
+             .order_by(Attempt.trade_date.desc(), Attempt.id.desc()))
+    # Bound the number of full frozen cards held by the ORM while building the small index.
+    for row, result, attempts in session.execute(query.execution_options(yield_per=64)):
+        item = describe(row, result)
+        item["repeats"] = attempts - 1
+        yield item
+
+
+def is_first(session, row):
+    return not session.scalar(select(Attempt.id).where(
+        Attempt.trade_date == row.trade_date, Attempt.code == row.code, Attempt.id < row.id,
+    ).limit(1))
 
 
 def save(session, decision, card, now):

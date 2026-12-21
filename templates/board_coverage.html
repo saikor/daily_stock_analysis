@@ -1,0 +1,49 @@
+{% set trend = report.insights.coverage_trend %}
+{% set counts = trend.counts %}
+{% set checks = {'legacy':'旧版计数异常','invalid_count':'计数无效','incomplete':'名单未核齐','conflict':'数量冲突'} %}
+{% set windows = {'incomplete':'名单未核齐','quotes':'报价不全','unrecorded':'未记录逐股原因'} %}
+{% set failures = dict(gaps, conflict='缺口原因冲突') %}
+{% set sources = {'same':'原始同源','matched':'跨源核验一致','conflict':'跨源量价冲突','unknown':'跨源缺同批核验','missing':'日线缺失或冲突'} %}
+{% macro meter(label,value,total,empty) -%}
+<span class="trend-metric"><small>{{ label }}</small>
+{% if value is not none and total %}<b>{{ value }}/{{ total }}</b>
+<span class="trend-track" aria-hidden="true"><i style="width:{{ (100 * value / total)|round(1) }}%"></i></span>
+{% else %}<span class="muted">{{ empty }}</span>{% endif %}</span>
+{%- endmacro %}
+{% macro breakdown(title,items,labels,unit) -%}
+{% if items %}<p><b>{{ title }}</b>　{% for k,n in items|dictsort %}{{ labels.get(k,'其他') }} {{ n }} {{ unit }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+{%- endmacro %}
+<details class="diagnosis" id="coverage-trend">
+<summary>题材覆盖趋势 <span>近 {{ trend.days|length }} 个交易日 · 自然采集 {{ counts.natural }} · 补采 {{ counts.backfill }} · 缺档 {{ counts.missing }}</span></summary>
+{% if not trend.calendar_ok %}<p class="gap">交易日历不可用，仅显示所选档案，无法核对相邻交易日。</p>{% endif %}
+<p>截止日按所选版本，此前每天优先选一份自然采集。补采、缺档不计算比例。展开日期查看缺口。</p>
+<div class="trend-head" aria-hidden="true"><span>交易日 / 版本</span><span>完整名单 · 记录异常</span><span>触板股匹配</span><span>题材等权收益可比</span><span>连板股原始同源</span></div>
+{% for d in trend.days|reverse %}
+{% set href = (d.trade_date ~ '-' ~ d.run_id ~ '.html' if offline else '?run_id=' ~ d.run_id) ~ '#quality' %}
+{% if d.kind == 'natural' %}
+<details class="trend-day"{% if d.run_id == report.id %} aria-current="date"{% endif %}>
+<summary><span class="trend-grid">
+<span class="trend-date">{{ d.trade_date }} <small>#{{ d.run_id }}</small></span>
+<span class="trend-lists">{{ d.complete if d.complete is not none else '未知' }} 份
+<span class="{{ 'warn' if d.issues else 'muted' }}">异常 {{ d.issues|length if d.issues is not none else '未知' }}</span></span>
+{{ meter('触板匹配',d.matched,d.stocks,'无样本' if d.pools_verified and not d.stocks else '未知') }}
+{{ meter('收益可比',d.ready,d.windows,'无样本' if d.closed_known and (d.complete or d.pools_verified and not d.stocks) else '未知') }}
+{{ meter('原始同源',d.same,d.streaks,'无样本' if d.closed_known and not d.unknown_streaks and not d.streaks else '未知') }}
+</span></summary>
+<div class="trend-detail">
+{% if not d.pools_verified %}<p class="warn">股票池未核齐，以下仅统计已存记录。</p>{% endif %}
+{% if d.theme_status not in ['ok','partial'] %}<p>缺少可核验的当日题材采集记录。</p>{% elif d.theme_status == 'partial' %}<p>题材来源部分缺失，仅列出已记录的异常。</p>{% endif %}
+{% if d.issues %}<p><b>名单异常</b>　{% for issue in d.issues %}{{ issue.name }} · {{ checks.get(issue.status,'待核实') }}{% if not loop.last %}，{% endif %}{% endfor %}</p>{% endif %}
+{{ breakdown('收益不可比',d.window_reasons,windows,'个题材') }}
+{{ breakdown('报价缺口（当日按股票去重）',d.quote_reasons,failures,'只') }}
+{{ breakdown('连板日线',d.sources,sources,'只') }}
+{% if d.unknown_streaks %}<p>另有 {{ d.unknown_streaks }} 只涨停股板数未知，未计入连板样本。</p>
+{% elif not d.streaks %}<p>{{ '当日没有连板股样本。' if d.closed_known else '涨停池未核齐，连板样本未知。' }}</p>{% endif %}
+<a href="{{ href }}">查看 #{{ d.run_id }} 数据质量 ↗</a>
+</div></details>
+{% else %}
+<div class="trend-absent">{{ d.trade_date }}　{% if d.kind == 'backfill' %}<a href="{{ href }}">#{{ d.run_id }} 补采</a> · 不参与趋势{% else %}缺档 · 无当日记录{% endif %}</div>
+{% endif %}
+{% endfor %}
+<p>匹配按已存触板股去重，完整名单只覆盖部分题材。等权收益只统计含涨停股的已采题材。同源比较当日与前一交易日，跨源核验一致另列。日线按现有本地资料核对，可能含后续补齐。无样本或未知不作零值。</p>
+</details>
