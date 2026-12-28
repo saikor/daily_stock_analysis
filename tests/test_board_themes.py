@@ -127,6 +127,47 @@ def test_conflicting_count_audited_but_excluded(responses):
     assert check["ranked"] == 100 and check["node"] == 99 and check["pages"] == [80, 20]
 
 
+def test_holder_baskets_do_not_use_theme_slots_or_member_request_budget(responses):
+    # Both baskets outrank the real themes. Filtering must precede [:limit] and leader requests.
+    entries = json.loads(_ranking(1).content.decode("gb18030").partition("=")[2].strip().rstrip(";"))
+    entries.update({
+        "gn_bxzc": "gn_bxzc,保险重仓,100,10,1,10,500,900,sz000010,6,10,1,持仓甲",
+        "gn_sbzc": "gn_sbzc,社保重仓,100,10,1,9,500,900,sz000011,6,10,1,持仓乙",
+    })
+    calls, results = responses
+    results.extend([
+        _response("var S_Finance_bankuai_class = " + json.dumps(entries, ensure_ascii=False) + ";"),
+        _response(_quote() + "\n" + _quote("000003", price="3.50", delta="0.04")),
+        _response([_member()]), _response([_member("000003", "3.500", 0.04)]),
+    ])
+    result = source.fetch_themes(DAY, limit=2)
+    assert result["total"] == 5 and result["errors"] == []
+    assert [theme["id"] for theme in result["themes"]] == ["gn_001", "gn_002"]
+    assert all(theme["complete"] for theme in result["themes"])
+    assert [check["id"] for check in result["checks"]] == ["gn_001", "gn_002"]
+    assert len(calls) == 4 and calls[1][0].endswith("sz000001,sz000003")
+    assert not any(url == source._COUNT_URL for url, _ in calls)
+    assert [params["node"] for _, params in calls[2:]] == ["gn_001", "gn_002"]
+
+
+@pytest.mark.parametrize("name", ["保险重仓", "社保重仓"])
+def test_holder_baskets_are_filtered_before_their_invalid_market_metrics(name):
+    errors = []
+    entries = {"gn_holder": f"gn_holder,{name},100,0,0,0,0,0,0,0,0,0,--"}
+    total, ranked = source._rankings(
+        ("var S_Finance_bankuai_class = " + json.dumps(entries, ensure_ascii=False)).encode("gb18030"), errors)
+    assert total == 1 and ranked == [] and errors == []
+
+
+def test_specific_insurance_and_pension_themes_remain_eligible():
+    errors = []
+    entries = {f"gn_{i}": f"gn_{i},{name},2,10,1,10,500,900,sz000001,6,10,1,样本"
+               for i, name in enumerate(("保险", "养老服务"))}
+    total, ranked = source._rankings(
+        ("var S_Finance_bankuai_class = " + json.dumps(entries, ensure_ascii=False)).encode("gb18030"), errors)
+    assert total == 2 and [row["name"] for row in ranked] == ["保险", "养老服务"] and errors == []
+
+
 @pytest.mark.parametrize("count", ["0", "null", "abc", "123456"])
 def test_invalid_count_never_probes_members(responses, count):
     calls, results = responses

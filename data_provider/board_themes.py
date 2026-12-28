@@ -30,7 +30,10 @@ _PAGE_SIZE = 80
 _MAX_PAGES = 8
 _CLOSE = wall_time(15)
 # Non-topical baskets specific to Sina, in addition to the shared filter.
-_BASKETS = {"本月解禁", "科创50", "ST板块", "准ST股", "含H股", "含B股", "含GDR", "三板精选", "央企50", "超大盘"}
+_BASKETS = {
+    "本月解禁", "科创50", "ST板块", "准ST股", "含H股", "含B股", "含GDR", "三板精选", "央企50", "超大盘",
+    "保险重仓", "社保重仓",
+}
 
 
 class ThemeUnavailable(ValueError):
