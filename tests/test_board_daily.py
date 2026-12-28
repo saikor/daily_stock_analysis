@@ -52,6 +52,7 @@ def test_eastmoney_unadjusted_order_amount_units_and_reference(request_get):
     down = "2026-12-15,5.20,5.10,5.21,5.08,900,461876.50,2.48,-2.67,-0.14,1.26"
     request_get.return_value = _eastmoney(klines=[PREVIOUS, down])
     result = fetch_daily(CODE, DAY)
+    assert result["code"] == CODE
     assert result["source"] == "eastmoney" and "fqt=0" in result["url"]
     params = request_get.call_args.kwargs["params"]
     assert params["end"] == "20261215" and params["fqt"] == 0
@@ -106,6 +107,7 @@ def test_invalid_primary_never_mixed_with_fallback(request_get, bad):
     request_get.side_effect = [_eastmoney(**bad), _tencent()]
     result = fetch_daily(CODE, DAY)
     assert result["source"] == "tencent" and len(result["rows"]) == 1
+    assert result["code"] == CODE
     assert result["rows"][0]["amount_yuan"] is None
     assert request_get.call_args.kwargs["params"]["param"] == "sh600719,day,,2026-12-15,30,"
 
@@ -184,6 +186,7 @@ def _sina(day="2026-12-14", **changes):
 def test_sina_recent_window_clipped_at_requested_date(request_get):
     request_get.return_value = _response([_sina("2026-12-11"), _sina(), _sina("2026-12-15")])
     result = fetch_daily(CODE, date(2026, 12, 14), 1, sina_only=True)
+    assert "code" not in result  # Sina does not independently echo the security identity.
     assert len(result["rows"]) == 1 and result["source"] == "sina"
     bar = result["rows"][0]
     assert bar["date"] == "2026-12-14" and bar["volume_shares"] == 5099400 and bar["close_fen"] == 678
@@ -226,6 +229,7 @@ def test_symbol_required_accepts_verified_single_session_quotes(request_get, sou
     request_get.side_effect = ([_eastmoney(klines=[CLOSED])] if source == "eastmoney"
                                else [requests.Timeout, _tencent(qt=_quote())])
     result = fetch_daily(CODE, DAY, count=1, require_symbol=True)
+    assert result["code"] == CODE
     assert result["source"] == source and result["rows"][0]["pre_close_fen"] == 678
 
 

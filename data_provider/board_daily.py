@@ -187,7 +187,11 @@ def fetch_daily(code: str, day: date, count: int = 30, *, sina_only=False, requi
             dates = [row["date"] for row in rows]
             if not 1 <= len(dates) <= count or dates != sorted(set(dates)) or dates[-1] != day.isoformat():
                 raise ValueError("Invalid daily history window")
-            return {"source": source, "url": url, "rows": rows}
+            result = {"source": source, "url": url, "rows": rows}
+            # These loaders validate the response's code/market or symbol key. Sina has no such echo.
+            if source in ("eastmoney", "tencent"):
+                result["code"] = code
+            return result
         except ValueError as exc:
             if source == loaders[-1][0]:
                 raise ValueError("No verified unadjusted daily history") from exc

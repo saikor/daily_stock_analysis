@@ -1,6 +1,6 @@
 """Offline integration checks for date-bounded, idempotent daily bar acquisition."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,6 +10,7 @@ import requests
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from data_provider import board_daily
 from data_provider.board_daily import RateLimited
 from src.repositories import board_archive as repo
 from src.services import board_prices
@@ -233,3 +234,111 @@ def test_concurrent_conflicting_anchor_rolls_back_other_new_bars(db, fetch):
     assert set(persisted) == {("000001", TODAY)}
     assert persisted["000001", TODAY][0] == "tencent"
     assert persisted["000001", TODAY][2]["close_fen"] == 999
+
+
+@pytest.fixture
+def wire(monkeypatch):
+    """Freeze the clock and HTTP only; keep provider parsing and persistence real."""
+    now = datetime.fromisoformat("2026-12-21T16:40:10+08:00")
+    monkeypatch.setattr(board_daily, "get_market_now", lambda _: now)
+    monkeypatch.setattr(board_prices, "get_market_now", lambda _: now)
+    column = BoardArchiveBar.__table__.c.observed_at
+    monkeypatch.setattr(column, "_default_description_tuple", column._default_description_tuple._replace(
+        arg=lambda ctx: (now - timedelta(hours=8)).replace(tzinfo=None)))
+    monkeypatch.setattr(requests.Session, "request", lambda *a, **kw: pytest.fail("unexpected HTTP request"))
+    get = Mock()
+    monkeypatch.setattr(board_daily.requests, "get", get)
+    return get
+
+
+def _wire_response(source, rows, *, code="000001"):
+    """Provider-native prices and volume units, with the actual security echo."""
+    def prices(bar):
+        return [bar["date"], *(str(bar[k] / 100) for k in
+                               ("open_fen", "close_fen", "high_fen", "low_fen")),
+                str(bar["volume_shares"] / 100)]
+
+    if source == "eastmoney":
+        payload = {"rc": 0, "data": {"market": 0, "code": code, "klines": [
+            ",".join([*prices(b), "100000", "0", "0", "0", "0"]) for b in rows]}}
+    elif source == "tencent":
+        payload = {"code": 0, "data": {"sz" + code: {"day": [prices(b) for b in rows]}}}
+    else:
+        payload = [dict(zip(("day", "open", "close", "high", "low", "volume"),
+                            [*prices(b)[:5], str(b["volume_shares"])])) for b in rows]
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+    return response
+
+
+def _wire_history(wire, source, rows, **kwargs):
+    wire.side_effect = ([Mock(status_code=503)] if source == "tencent" else []) + [
+        _wire_response(source, rows, **kwargs)]
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+@pytest.mark.parametrize("conflict", [None, *board_prices.OHLCV])
+def test_http_to_archive_keeps_cross_weekend_proof_and_original_history(db, wire, source, conflict):
+    friday, monday = date(2026, 12, 18), date(2026, 12, 21)
+    prior, current = _bar(friday), _bar(monday, 1100, volume=6000)
+    other = "tencent" if source == "eastmoney" else "eastmoney"
+    _wire_history(wire, other, [prior])
+    board_prices._store(db, "000001", friday, 1000, board_daily.fetch_daily("000001", friday))
+    before = _bars(db)
+    changed = dict(prior)
+    if conflict:
+        changed[conflict] += -100 if conflict == "low_fen" else 100
+        if conflict in ("open_fen", "close_fen"):
+            changed["high_fen"] += 100
+    _archive(db, monday, {"000001": 1100})
+    _wire_history(wire, source, [changed, current])
+    assert _counts(board_prices.fill_prices(db, [monday], interval=0)) == (1, 1, 0, False)
+    after = _bars(db)
+    assert after["000001", friday] == before["000001", friday]
+    assert after["000001", monday][2]["comparison_history"] == {
+        str(friday): {k: changed[k] for k in board_prices.OHLCV}}
+    with db.session_scope() as session:
+        bars = {b["date"]: b for b in repo.daily_bars(session, ["000001"], [friday, monday])["000001"]}
+    assert board_prices.history_match(bars[str(monday)], bars[str(friday)]) == ("conflict" if conflict else "matched"), bars
+    calls = wire.call_count
+    assert board_prices.fill_prices(db, [monday], interval=0)["requested"] == 0
+    assert wire.call_count == calls and _bars(db) == after
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+@pytest.mark.parametrize("case", ["wrong_code", "single", "late", "sina"])
+def test_http_to_archive_does_not_invent_comparison_evidence(db, wire, source, case, monkeypatch):
+    friday, monday = date(2026, 12, 18), date(2026, 12, 21)
+    rows = [_bar(friday), _bar(monday, 1100)]
+    if case == "single":
+        rows = rows[-1:]
+    if case == "late":
+        now = datetime.fromisoformat("2026-12-22T16:40:10+08:00")
+        monkeypatch.setattr(board_daily, "get_market_now", lambda _: now)
+        monkeypatch.setattr(board_prices, "get_market_now", lambda _: now)
+    if case == "sina":
+        source = "sina"
+    _wire_history(wire, source, rows, code="000002" if case == "wrong_code" else "000001")
+    if case == "wrong_code":
+        # Fail all remaining providers, instead of letting another security pass on close alone.
+        wire.side_effect = list(wire.side_effect) + [Mock(status_code=503)] * 2
+    _archive(db, monday, {"000001": 1100})
+    result = board_prices.fill_prices(db, [monday], interval=0, sina_only=case == "sina")
+    assert (result["saved"], result["failed"]) == ((0, 1) if case == "wrong_code" else (1, 0))
+    assert all("comparison_history" not in detail for _, _, detail in _bars(db).values())
+    if case == "wrong_code":
+        assert not _bars(db)
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+def test_http_to_archive_never_enriches_an_existing_day_or_response(db, wire, source):
+    friday, monday = date(2026, 12, 18), date(2026, 12, 21)
+    _wire_history(wire, source, [_bar(monday, 1100)])
+    original = board_daily.fetch_daily("000001", monday)
+    board_prices._store(db, "000001", monday, 1100, original)
+    before = _bars(db)
+    _wire_history(wire, source, [_bar(friday), _bar(monday, 1100)])
+    fresh = board_daily.fetch_daily("000001", monday)
+    board_prices._store(db, "000001", monday, 1100, fresh)
+    assert _bars(db)["000001", monday] == before["000001", monday]
+    assert "comparison_history" not in fresh["rows"][-1]
