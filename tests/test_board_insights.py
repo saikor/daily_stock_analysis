@@ -69,6 +69,44 @@ def _labels(group):
     return {code: role["label"] for code, role in group["roles"].items()}
 
 
+@pytest.mark.parametrize("pool", ["closed", "broken"])
+def test_legacy_frozen_pool_conflict_is_visible_without_rewriting_archive(scene, pool):
+    from copy import deepcopy
+
+    runs, quotes = scene
+    run = runs[-1]
+    run["trade_date"] = DATES[-1]
+    stock = run["stocks"][0]
+    stock["pool"] = pool
+    stock["closing_quote"] = dict(name=stock["name"], source="tencent",
+                                  quote_at=DATES[-1] + "T16:14:30+08:00", close_fen=stock["price_fen"],
+                                  limit_up_fen=stock["price_fen"] + (pool == "closed"))
+    run.update(closed=3 - (pool == "broken"), broken=int(pool == "broken"))
+    original = deepcopy(runs)
+    result = insights.analyze(runs, quotes, DATES)
+    group = _group(result)
+    assert result["stocks"][A]["trail"][-1] == "池价冲突"
+    assert group["roles"][A]["label"] == "池价冲突" and A not in group["earliest"]
+    assert not any(g["roles"].get(B, {}).get("leader") == A for g in result["groups"])
+    if pool == "broken":
+        assert group["broken"] is None
+    else:
+        assert group["counts"][-1] is None
+    assert runs == original
+
+
+def test_previous_conflict_is_not_used_as_verified_yesterday_seal(scene):
+    runs, quotes = scene
+    previous = runs[-2]
+    previous["trade_date"] = DATES[-2]
+    stock = previous["stocks"][0]
+    stock["closing_quote"] = dict(name=stock["name"], source="tencent", quote_at=DATES[-2] + "T16:00:00+08:00",
+                                  close_fen=stock["price_fen"], limit_up_fen=stock["price_fen"] + 1)
+    group = _group(insights.analyze(runs, quotes, DATES), "r机器人")
+    assert group["yesterday"] == []
+    assert group["roles"][B]["label"] != "补涨候选"
+
+
 def test_prior_five_days_exact_threshold_and_no_recent_or_future_returns(scene):
     runs, quotes = scene
     quotes[B].append({"date": "2026-12-16", "close_fen": 99999, "source": "future"})

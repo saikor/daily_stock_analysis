@@ -145,6 +145,10 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 <span class="pill{% if q.references < q.stocks %} warn{% endif %}">参考昨收 {{ q.references }}/{{ q.stocks }}</span>
 {% else %}<span class="pill warn">无样本 · 暂无法计算覆盖率</span>{% endif %}
 </div>
+{% for s in q.pool_conflicts %}
+<p class="gap"><button type="button" data-drill="{{ s.code }}">池价冲突 · {{ s.code }} {{ s.name }} ↗</button>
+{{ s.reason }}：收盘 {{ '%.2f'|format(s.price_fen / 100) }} 元，涨停限价 {{ '%.2f'|format(s.limit_up_fen / 100) }} 元（{{ s.source }} · {{ s.quote_at }}）。保留原池、价格和封板时间，封板状态待核实。</p>
+{% endfor %}
 {% if q.attribution_issues|length > 3 %}<details><summary>查看 {{ q.attribution_issues|length }} 只缺归因的涨停股</summary>{% endif %}
 {% for s in q.attribution_issues %}<p class="gap"><button type="button" data-drill="{{ s.code }}">归因待核实 · {{ s.code }} {{ s.name or '' }} ↗</button>{{ s.reason }}</p>{% endfor %}
 {% if q.attribution_issues|length > 3 %}</details>{% endif %}
@@ -190,7 +194,7 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% endif %}
 <table aria-label="交易日覆盖"><thead><tr><th>交易日 / 版本</th><th>股票池</th><th>概念匹配</th><th>涨停归因</th></tr></thead><tbody>
 {% for d in q.history %}<tr{% if not d.run_id %} class="missing"{% elif d.run_id == report.id %} aria-current="date"{% endif %}><td>{{ d.trade_date }} <span>{{ '#' ~ d.run_id if d.run_id else '缺档' }}</span></td>
-<td>{{ ('已核验' if d.pools_verified else '部分缺失') if d.run_id else '未知' }}</td>
+<td>{{ ('已核验' if d.pools_verified else '缺失或冲突') if d.run_id else '未知' }}</td>
 <td>{{ d.theme_matched ~ '/' ~ d.theme_total if d.run_id and d.theme_total else '未知' }}</td>
 <td>{{ d.attributed ~ '/' ~ d.closed_total if d.run_id and d.closed_total else ('无涨停股' if d.run_id and d.closed_total == 0 else '未知') }}</td></tr>{% endfor %}
 </tbody></table>
@@ -202,7 +206,7 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% if offline %}<small>练习本需要本机服务。双击项目内的 scripts/board_practice.cmd 启动，盘后浏览仍可直接离线使用。</small>{% endif %}
 {% if recent|length > 1 %}
 <section class="panel history">
-<div class="line"><b>近 {{ recent|length }} 个存档日　<small class="legend"><span>■ 涨停</span> ／ <span>■ 未封</span></small></b><small>点击切换日期 · 含事后补采，各来源覆盖可能不同</small></div>
+<div class="line"><b>近 {{ recent|length }} 个存档日　<small class="legend"><span>■ 涨停池</span> ／ <span>■ 炸板池</span></small></b><small>点击切换日期 · 保留原池条数，含事后补采，各来源覆盖可能不同</small></div>
 <div class="bars">
 {% for v in recent %}
 <a class="day" {% if v.id==report.id %}aria-current="date"{% endif %}
@@ -277,7 +281,7 @@ const sourceName=x=>providers[x]||x;
 const when=t=>t?h(t.slice(0,19).replace("T"," ")):"未提供";
 const amount=x=>x==null?"—":x>=1e8?(x/1e8).toFixed(2)+" 亿":(x/1e4).toFixed(1)+" 万";
 const link=(url,label)=>/^https?:\/\//i.test(url)?'<a target="_blank" rel="noopener noreferrer" href="'+h(url)+'">'+h(label)+'</a>':h(label);
-const poolLabel={all:"全部",closed:"收盘涨停",broken:"炸板未封"};
+const poolLabel={all:"全部",closed:"涨停池",broken:"炸板池"};
 let pool="all",active="";
 const subjects=data.themes.sort((a,b)=>b.change_pct-a.change_pct);
 const itemMap=new Map();
@@ -293,7 +297,7 @@ for(const s of data.stocks){
 data.stocks.sort((a,b)=>Number(b.pool==="closed")-Number(a.pool==="closed")||(b.streak||0)-(a.streak||0)||(a.first_seal||"99").localeCompare(b.first_seal||"99")||a.code.localeCompare(b.code));
 const comparable=data.insights.quality_overview.pools_verified&&!data.insights.quality_overview.mixed_pool_sources;
 const newsMissing=data.sources.news?.status!=="ok";
-const stats=[["收盘涨停",data.closed,sourceName(data.sources.closed.source)],["炸板未封",data.broken,sourceName(data.sources.broken.source)],
+const stats=[["涨停池",data.closed,sourceName(data.sources.closed.source)],["炸板池",data.broken,sourceName(data.sources.broken.source)],
 ["炸板率",comparable&&data.stocks.length?(100*data.broken/data.stocks.length).toFixed(1)+"%":"—",comparable?"共 "+data.stocks.length+" 只触板":"口径不可比"],
 ["有归因的涨停股",data.closed==null||(!data.attributed_count&&newsMissing)?"—":data.attributed_count,"已保存 "+data.items.filter(i=>i.kind==="announcement").length+" 条公告"],
 ["已采题材",data.is_backfill||data.sources.themes.status==="unavailable"?"—":data.theme_count,data.is_backfill?"历史成分未知":"已保存 "+data.member_count+" 条成分关系"]];
@@ -314,17 +318,19 @@ function pick(s){
  const facts=[["首封",s.first_seal],["末封",s.last_seal],["开板次数",s.break_count],["成交额",amount(s.amount_yuan)],["封单金额",amount(s.seal_yuan)],["换手率",s.turnover_pct==null?"—":s.turnover_pct.toFixed(2)+"%"]];
  const source=s.reasonItem;
  const gap=data.insights.quality_overview.attribution_issues.find(item=>item.code===s.code);
+ const conflict=data.insights.quality_overview.pool_conflicts?.find(item=>item.code===s.code);
  const others=s.items.filter(i=>i.kind!=="attribution");
  const tag=(value,text)=>'<button class="tag" data-choice="'+h(value)+'">'+h(text)+'</button>';
  $("info").innerHTML='<div class="line"><h2>'+h(s.name)+'</h2><b class="red">'+(s.price_fen==null?"—":(s.price_fen/100).toFixed(2)+" 元")+'</b></div>'+
  '<p>'+h(s.code)+' · '+h(s.industry||"行业未提供")+' · '+poolLabel[s.pool]+(s.streak?' · '+s.streak+' 板':'')+'</p>'+
+ (conflict?'<p class="gap"><b>池价冲突</b> · '+h(conflict.reason)+'。保留原池、价格和封板时间，封板状态待核实。</p>':"")+
  (s.pool==="closed"?'<a class="tag" href="'+h($("book-link").href)+'&amp;code='+h(s.code)+'">写下次日判断 ↗</a>':"")+
  '<div class="facts">'+facts.map(([k,v])=>'<div><small>'+k+'</small><b>'+h(v)+'</b></div>').join("")+'</div>'+
  stockInsights(s)+
  '<section><h3>为何涨停 <small>　供应商归因</small></h3>'+(source?
  '<p>'+h(source.summary)+'</p><div class="badge-row">'+s.tags.map(t=>tag("r"+t,t+" · "+reasonGroups.get(t))).join("")+'</div>'+
  '<small>'+link(source.url,sourceName(source.source))+' · 发布时间'+when(source.published_at)+'<br>本库首次发现 '+when(source.first_seen_at)+'</small>':
- '<p>'+(s.pool==="broken"?"收盘未封，不套用涨停原因。":h(gap?.reason||"未获取明确归因，待核实。"))+'</p>')+'</section>'+
+ '<p>'+(conflict?"池价冲突，不据此认定封板状态或涨停原因。":s.pool==="broken"?"收盘未封，不套用涨停原因。":h(gap?.reason||"未获取明确归因，待核实。"))+'</p>')+'</section>'+
  '<section><h3>所属题材 <small>　按已采成分</small></h3><div class="badge-row">'+(s.concepts.map(t=>tag("m"+t.id,t.name)).join("")||
  '<p>'+(data.is_backfill?"历史成分未核验，不使用今日名单。":"在已采范围内未匹配。")+'</p>')+'</div></section>'+
  '<section><h3>相关公告与消息 · '+others.length+'</h3><ul>'+others.map(i=>'<li>'+link(i.url,i.title)+'<small>'+h(i.source)+'　展示 '+when(i.published_at)+'<br>本库首次发现 '+when(i.first_seen_at)+'</small></li>').join("")+
@@ -345,7 +351,7 @@ function draw(){
  [s.code,s.name,s.industry,s.reasonItem?.summary,...s.concepts.map(t=>t.name)].join(" ").toLowerCase().includes(q));
  $("pool").innerHTML=Object.entries(poolLabel).map(([k,v])=>'<button data-pool="'+k+'" aria-pressed="'+(pool===k)+'">'+v+'</button>').join("");
  pick(list.find(s=>s.code===active)||list[0]);
- $("rows").innerHTML=list.map(s=>'<tr data-code="'+s.code+'" class="'+(active===s.code?"chosen":"")+'"><td><button>'+h(s.name)+'</button><small>'+s.code+'</small></td><td class="'+(s.pool==="closed"?"red":"green")+'">'+(s.pool==="closed"?(s.streak?s.streak+" 板":"未知"):"未封")+'</td><td>'+h(s.first_seal)+'</td><td>'+h(s.break_count)+'</td><td>'+h(s.reasonItem?.summary||s.industry||"—")+'</td></tr>').join("")||'<tr><td colspan="5">没有匹配的触板记录</td></tr>';
+ $("rows").innerHTML=list.map(s=>'<tr data-code="'+s.code+'" class="'+(active===s.code?"chosen":"")+'"><td><button>'+h(s.name)+'</button><small>'+s.code+'</small></td><td class="'+(s.pool==="closed"?"red":"green")+'">'+(data.insights.quality_overview.pool_conflicts?.some(c=>c.code===s.code)?"池价冲突":s.pool==="closed"?(s.streak?s.streak+" 板":"未知"):"未封")+'</td><td>'+h(s.first_seal)+'</td><td>'+h(s.break_count)+'</td><td>'+h(s.reasonItem?.summary||s.industry||"—")+'</td></tr>').join("")||'<tr><td colspan="5">没有匹配的触板记录</td></tr>';
  $("count").textContent="显示 "+list.length+" / "+data.stocks.length+" 只 · 连板数为数据商口径，未知板数不推算。无归因时末列展示所属行业。";
 }
 document.addEventListener("click",e=>{

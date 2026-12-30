@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from src.repositories import board_archive as repo
 from src.services import board_revisions
+from src.services.board_outcome import pool_conflict
 from src.services.market_sentiment import SentimentCalendarUnavailable, trading_sessions
 from src.services.board_quality import coverage_trend, overview
 
@@ -14,6 +15,8 @@ def _snapshot(run):
     if run is None:
         return None
     stocks = {s["code"]: s for s in run["stocks"]}
+    conflicts = {s["code"]: issue for s in run["stocks"]
+                 if (issue := pool_conflict(s, run.get("trade_date"), run.get("observed_at")))}
     groups, names, verified = defaultdict(set), {}, set()
     for t in run["themes"]:
         key = "m" + t["id"]
@@ -32,6 +35,7 @@ def _snapshot(run):
                 groups["r" + tag].add(code)
                 tagged.add(code)
     return {"id": run["id"], "stocks": stocks, "groups": groups, "names": names, "verified": verified,
+            "conflicts": conflicts,
             "closed": run["closed"], "broken": run["broken"], "full_tags": len(tagged) == run["closed"],
             "source": run["sources"]["closed"].get("source")}
 
@@ -48,6 +52,8 @@ def _count(snapshot, key):
         return None
     if not (snapshot["full_tags"] if key.startswith("r") else key in snapshot["verified"]):
         return None
+    if any(s["code"] in snapshot["conflicts"] for s in _members(snapshot, key)):
+        return None
     return len(_members(snapshot, key))
 
 
@@ -55,6 +61,8 @@ def _outcome(snapshot, code):
     if snapshot:
         stock = snapshot["stocks"].get(code)
         if stock is not None:
+            if code in snapshot["conflicts"]:
+                return "池价冲突"
             if stock["pool"] == "broken":
                 return "未封"
             return f'{stock["streak"]}板' if stock["streak"] else "封板"
@@ -128,6 +136,8 @@ def _rank(peers, roles, previous, series, dates):
     lead = leaders[0]
     code = lead["code"]
     yesterday = previous["stocks"].get(code) if previous else None
+    if previous and code in previous["conflicts"]:
+        yesterday = None
     ref = _lag_return(series[code]["bars"], dates)
     if ref is not None and yesterday and yesterday.get("price_fen") != series[code]["bars"][-2]["close_fen"]:
         ref = None
@@ -186,14 +196,22 @@ def _group(key, name, snapshots, series, dates):
     yesterday = [
         {"code": s["code"], "name": s["name"], "streak": s["streak"], "outcome": _outcome(current, s["code"])}
         for s in sorted(_members(previous, key), key=lambda s: -(s["streak"] or 0))
+        if s["code"] not in previous["conflicts"]
     ]
     verified = counts[-1] is not None
-    roles, earliest, note = _roles(key, closed, broken, verified, previous, series, dates)
+    conflicts = current["conflicts"]
+    roles, earliest, note = _roles(key, [s for s in closed if s["code"] not in conflicts],
+                                   [s for s in broken if s["code"] not in conflicts],
+                                   verified, previous, series, dates)
+    for stock in closed + broken:
+        if stock["code"] in conflicts:
+            roles[stock["code"]] = _role("池价冲突", conflicts[stock["code"]]["reason"] + "，保留原池，封板状态待核实。")
     firsts = None
     if verified and all(s["streak"] for s in closed):
         firsts = sum(s["streak"] == 1 for s in closed)
     return {"key": key, "name": name, "counts": counts, "stage": _stage(counts), "note": note,
-            "broken": len(broken) if key in current["verified"] and current["broken"] is not None else None,
+            "broken": len(broken) if (key in current["verified"] and current["broken"] is not None
+                                      and not any(s["code"] in conflicts for s in broken)) else None,
             "firsts": firsts, "earliest": earliest, "yesterday": yesterday, "roles": roles}
 
 

@@ -4,6 +4,7 @@ from collections import Counter
 
 from data_provider.board_daily import supports_daily
 from src.services.board_prices import history_match
+from src.services.board_outcome import pool_conflict
 
 
 SOURCE_NAMES = {"closed": "涨停池", "broken": "炸板池", "themes": "概念成分", "news": "归因与公告"}
@@ -33,7 +34,8 @@ def _coverage(run):
         "mixed_pool_sources": run["sources"].get("closed", {}).get("source")
         != run["sources"].get("broken", {}).get("source"),
         "pools_verified": all(run.get(k) is not None and run["sources"].get(k, {}).get("status") == "ok"
-                              for k in ("closed", "broken")),
+                              for k in ("closed", "broken"))
+        and not any(pool_conflict(s, run.get("trade_date"), run.get("observed_at")) for s in run["stocks"]),
     }
 
 
@@ -191,6 +193,8 @@ def overview(run, series, dates, runs):
         "references": references, "announcements": len(announcements),
         "window_days": len(dates), "window_missing": window_missing,
         "price_issues": price_issues, "attribution_issues": attribution_issues,
+        "pool_conflicts": [issue for s in run["stocks"]
+                           if (issue := pool_conflict(s, run.get("trade_date"), run.get("observed_at")))],
         "published_unknown": sum(not i.get("published_at") for i in announcements),
         "attribution_time_unknown": sum(i["kind"] == "attribution" and not i.get("published_at")
                                         for i in run["items"]),

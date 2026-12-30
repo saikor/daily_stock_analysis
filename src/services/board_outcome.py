@@ -1,11 +1,43 @@
 """Grade the next session's seal, independently of fills or investment returns."""
 
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 
 def _positive(value):
     return type(value) is int and value > 0
+
+
+def pool_conflict(stock, day, observed_at=None):
+    """Describe a frozen pool/limit contradiction; never infer or repair the pool."""
+    quote = stock.get("closing_quote") or {}
+    pool = stock.get("pool")
+    close, limit = quote.get("close_fen"), quote.get("limit_up_fen")
+    if (pool not in ("closed", "broken") or quote.get("source") != "tencent"
+            or not stock.get("name") or quote.get("name") != stock["name"]
+            or not all(_positive(v) for v in (close, limit, stock.get("price_fen")))
+            or close != stock["price_fen"]):
+        return None
+    try:
+        stamp = datetime.fromisoformat(quote["quote_at"])
+        if not stamp.tzinfo:
+            return None
+        local = stamp.astimezone(timezone(timedelta(hours=8)))
+        if str(local.date()) != str(day) or local.time() < time(15):
+            return None
+        if observed_at:
+            cutoff = datetime.fromisoformat(observed_at)
+            if not cutoff.tzinfo or stamp > cutoff:
+                return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (close == limit) == (pool == "closed"):
+        return None
+    reason = ("原炸板池记录的收盘价等于涨停限价" if pool == "broken"
+              else "原涨停池记录的收盘价不等于涨停限价")
+    return dict(code=stock["code"], name=stock["name"], pool=pool, reason=reason,
+                price_fen=stock["price_fen"], limit_up_fen=limit,
+                quote_at=quote["quote_at"], source=quote["source"])
 
 
 def _result(reason, status="unknown", *, source=None, stock=None):
@@ -49,6 +81,9 @@ def _pool_result(card, target, stock):
         # Absence is still provisional until the quote independently proves trading.
         return None
     source = sources[pool].get("source")
+    conflict = pool_conflict(stock, target.get("trade_date"), target.get("observed_at"))
+    if conflict:
+        return _result("次日池价冲突：" + conflict["reason"] + "，封板结果待核实。", source=source, stock=stock)
     if pool == "broken":
         if stock.get("streak") is not None:
             return _result("炸板记录与连板数冲突。", source=source)

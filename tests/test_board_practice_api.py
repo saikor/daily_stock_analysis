@@ -85,6 +85,27 @@ def _bar(db, day):
         ))
 
 
+def test_legacy_pool_conflict_is_frozen_in_new_card_and_cannot_be_selected(practice):
+    client, db = practice
+    rid = _archive(db)
+    with db.session_scope() as session:
+        old = repo.detail(session, rid)
+    stock = old["stocks"][0]
+    stock["closing_quote"] = dict(name=stock["name"], source="tencent", security="GP-A",
+                                  quote_at="2026-12-11T15:50:00+08:00", pre_close_fen=1000,
+                                  open_fen=1050, low_fen=1000, high_fen=1100, close_fen=1100,
+                                  limit_up_fen=1101, limit_down_fen=900)
+    rid = repo.save(db, FRIDAY, _at(FRIDAY, "16:10"), old["sources"], old["stocks"],
+                    old["themes"], old["items"])["id"]
+    card = _sheet(client, rid)["cards"][0]
+    assert card["pool_conflict"]["pool"] == "closed" and not card["screen"]["selected"]
+    assert any("池价冲突" in r for r in card["screen"]["reasons"])
+    body = _decision(client, rid)
+    attempt = _post(client, ATTEMPTS, body)
+    assert attempt["card"]["pool_conflict"] == card["pool_conflict"]
+    assert client.get(f"{ATTEMPTS}/{attempt['id']}").json()["card"] == attempt["card"]
+
+
 def _sheet(client, run):
     response = client.get(f"{BASE}/sheets/{run}")
     assert response.status_code == 200, response.text

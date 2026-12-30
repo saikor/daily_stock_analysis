@@ -95,6 +95,40 @@ def test_count_conflicts_and_quote_gaps_are_frozen_by_revision(db, providers, mo
         assert repo.detail(session, second["id"])["sources"]["themes"]["checks"][0]["node"] == 98
 
 
+def test_pool_limit_conflict_is_frozen_without_reclassifying_or_losing_rows(db, providers, monkeypatch):
+    from copy import deepcopy
+    from data_provider import board_snapshot
+    from src.services.board_quality import overview
+
+    providers.broken[0].update(price_fen=3080, last_seal=None, break_count=2)
+    stock = providers.broken[0]
+    original = deepcopy(stock)
+    monkeypatch.setattr(archive, "trading_sessions", lambda start, end:
+                        [TODAY - timedelta(days=1), TODAY] if start < end else [TODAY])
+    quote = dict(name=stock["name"], source="tencent", quote_at="2026-12-15T16:14:30+08:00",
+                 close_fen=3080, limit_up_fen=3080)
+    monkeypatch.setattr(board_snapshot, "closing_quotes", lambda *a: {stock["code"]: deepcopy(quote)})
+    first = archive.collect(db, TODAY)
+    assert first["quality"] == "partial" and (first["closed"], first["broken"]) == (1, 1)
+    assert archive.collect(db, TODAY)["action"] == "unchanged"
+    with db.session_scope() as session:
+        run = repo.detail(session, first["id"])
+        frozen = next(s for s in run["stocks"] if s["pool"] == "broken")
+        assert all(frozen[k] == v for k, v in original.items())
+        assert frozen["pool_conflict"]["price_fen"] == frozen["pool_conflict"]["limit_up_fen"] == 3080
+        assert all(run["sources"][k]["status"] == "ok" for k in ("closed", "broken"))
+        quality = overview(run, {}, [str(TODAY)], [run])
+        assert not quality["pools_verified"] and len(quality["pool_conflicts"]) == 1
+    quote["limit_up_fen"] = 4000
+    providers.now += timedelta(hours=1)
+    second = archive.collect(db, TODAY)
+    assert second["id"] != first["id"] and second["quality"] == "complete"
+    with db.session_scope() as session:
+        assert repo.detail(session, first["id"]) == run
+        assert not any(s.get("pool_conflict") for s in repo.detail(session, second["id"])["stocks"])
+    assert stock == original
+
+
 def test_repeated_observation_and_amendment_keep_first_seen(db, providers):
     first = archive.collect(db, TODAY)
     providers.now += timedelta(hours=2)

@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from src.services.board_outcome import evaluate, summarize
+from src.services.board_outcome import evaluate, pool_conflict, summarize
 
 
 CARD = {"code": "000001", "trade_date": "2026-12-11", "next_date": "2026-12-14", "price_fen": 1000, "streak": 2}
@@ -23,6 +23,51 @@ def _target(*rows):
         "sources": {"closed": {"status": "ok", "source": "eastmoney"},
                     "broken": {"status": "ok", "source": "ths"}},
     }
+
+
+def _frozen(stock, **patch):
+    return dict(stock, name="样本", closing_quote=dict(
+        source="tencent", name="样本", quote_at=CARD["next_date"] + "T16:14:30+08:00",
+        close_fen=stock["price_fen"], limit_up_fen=1100, **patch))
+
+
+@pytest.mark.parametrize(("stock", "conflict"), [
+    (CLOSED, False), (BROKEN, False), (dict(BROKEN, price_fen=1100), True),
+    (dict(CLOSED, price_fen=1099), True), (dict(CLOSED, price_fen=1101), True),
+])
+def test_frozen_limit_comparison_is_exact_and_keeps_original_inputs(stock, conflict):
+    stock = _frozen(stock)
+    original = deepcopy(stock)
+    issue = pool_conflict(stock, CARD["next_date"])
+    assert bool(issue) == conflict and stock == original
+    if issue:
+        assert issue["pool"] == stock["pool"] and issue["price_fen"] == stock["price_fen"]
+
+
+@pytest.mark.parametrize("patch", [
+    {"source": "eastmoney"}, {"name": "另一股"}, {"close_fen": 1099},
+    {"limit_up_fen": 0}, {"limit_up_fen": True}, {"limit_up_fen": "1100"},
+    {"quote_at": "bad"}, {"quote_at": "2026-12-14T16:14:30"},
+    {"quote_at": "2026-12-11T16:14:30+08:00"}, {"quote_at": "2026-12-14T14:59:59+08:00"},
+    {"quote_at": "2026-12-14T16:40:01+08:00"},
+])
+def test_unverified_quotes_do_not_establish_a_semantic_conflict(patch):
+    stock = _frozen(dict(BROKEN, price_fen=1100))
+    stock["closing_quote"].update(patch)
+    assert pool_conflict(stock, CARD["next_date"], "2026-12-14T16:40:00+08:00") is None
+
+
+def test_conflict_blocks_seal_grading_even_without_daily_bar_and_is_stock_scoped():
+    stock = _frozen(dict(BROKEN, price_fen=1100))
+    other = dict(BROKEN, code="000002")
+    target = _target(stock, other)
+    original = deepcopy(target)
+    for bar in (None, BAR):
+        result = evaluate(CARD, target, bar)
+        assert result["status"] == "unknown" and "池价冲突" in result["reason"]
+        assert result["close_pct"] is None and result["first_seal"] == stock["first_seal"]
+    assert evaluate(dict(CARD, code="000002"), target, None)["status"] == "broken"
+    assert target == original
 
 
 def test_friday_to_monday_seal_uses_two_verified_prices_and_preserves_zero():

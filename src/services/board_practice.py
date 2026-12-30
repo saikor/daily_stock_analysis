@@ -97,6 +97,9 @@ def sheet(session, run_id):
             "dates": insights["dates"], "trail": series["trail"], "groups": groups, "run_ids": ids,
             "bars": [{k: b.get(k) for k in QUOTE_FIELDS} for b in series["bars"]],
         }
+        conflict = board_outcome.pool_conflict(stock, current["trade_date"], current["observed_at"])
+        if conflict:
+            card["pool_conflict"] = conflict
         card["fingerprint"] = sha256(book.encode(card).encode()).hexdigest()
         cards.append(card)
     cards.sort(key=lambda c: (c["screen"]["rank"] or 100, -(c["streak"] or 0), c["first_seal"] or "99", c["code"]))

@@ -149,6 +149,14 @@ def test_frozen_quote_qualifies_with_peer_comparison_and_relay(monkeypatch):
     assert not board_candidates.screen(*args)["600000"]["selected"]
 
 
+def test_pool_conflict_is_explicit_and_cannot_be_a_selected_candidate(monkeypatch):
+    args = _scenario(monkeypatch)
+    stock = args[0]["stocks"][0]
+    stock["closing_quote"]["limit_up_fen"] += 1
+    choice = board_candidates.screen(*args)[stock["code"]]
+    assert not choice["selected"] and any("池价冲突" in r for r in choice["reasons"])
+
+
 @pytest.mark.parametrize("patch", [
     {47: ""}, {48: "9.89"}, {61: "OTHER"}, {30: "20261217140000"}, {1: "ST样本"}, {4: "10"},
 ])

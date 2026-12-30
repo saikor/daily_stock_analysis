@@ -158,7 +158,7 @@ function stockInsights(s){
    return `<p><button class="tag" data-focus="${h(g.key)}">${kind} · ${h(g.name)}</button><b>${h(r.label)}</b>　${h(r.basis)}</p>`;
  }).join("");
  const prior=series.trail.at(-2),latest=series.bars.at(-1);
- const warning=s.pool==="broken"&&parseInt(prior,10)>=2?`<p><b class="green">高位断板</b>　昨日${h(prior)}，今日触板未封。可与同组其他股对照。</p>`:
+ const warning=s.pool==="broken"&&series.trail.at(-1)!=="池价冲突"&&parseInt(prior,10)>=2?`<p><b class="green">高位断板</b>　昨日${h(prior)}，今日触板未封。可与同组其他股对照。</p>`:
    latest&&latest.high_fen===latest.low_fen?"<p><b class='green'>全天同价</b>　日线无法证明排队能成交，练习时单独标记。</p>":"";
  return `${roles||warning?'<div class="role">'+warning+roles+'</div>':""}
  <section><div class="line"><h3>触板轨迹</h3><small>· 未入池　? 未知</small></div><div class="trail">${history}</div></section>

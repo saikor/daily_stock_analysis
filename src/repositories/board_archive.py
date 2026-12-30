@@ -85,6 +85,7 @@ def save(database, day: date, observed_at: datetime, sources, stocks, themes, it
         if key not in evidence or seen < evidence[key][0]:
             evidence[key] = (seen, detail)
     counts = Counter(r["pool"] for r in stocks)
+    # Semantic warnings reduce quality while preserving the supplier's original rows and totals.
     pools = {k: counts[k] if sources[k]["status"] == "ok" else None for k in ("closed", "broken")}
     reasons = {i["code"] for i in items if i["kind"] == "attribution"}
     summary = {
@@ -93,7 +94,8 @@ def save(database, day: date, observed_at: datetime, sources, stocks, themes, it
         "theme_count": len(themes), "member_count": sum(len(t["members"]) for t in themes),
         "evidence_count": len(evidence),
         "attributed_count": sum(s["pool"] == "closed" and s["code"] in reasons for s in stocks),
-        "quality": "complete" if all(v["status"] == "ok" for v in sources.values()) else "partial",
+        "quality": "complete" if (all(v["status"] == "ok" for v in sources.values())
+                                  and not any(s.get("pool_conflict") for s in stocks)) else "partial",
     }
     digest = _hash([_content(summary), _content(stocks), _content(themes), sorted(evidence)])
     with database.session_scope() as session:

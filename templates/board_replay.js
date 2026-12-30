@@ -70,6 +70,7 @@ function cell(code,f,i){
   const label=stock?"未匹配":f.pools_complete?"未入池":"池待核";
   return "<td>"+label+"</td>";
  }
+ if(role.label==="池价冲突")return button(code,i,"unknown","待核实","池价冲突");
  const style=stock.pool==="broken"?"failed":role.label.includes("龙头")?"front":role.label==="补涨候选"?"follow":"sealed";
  const seal=stock.pool==="broken"?"未封":stock.streak?stock.streak+" 板":"封板";
  return button(code,i,style,seal,stock.pool==="broken"?"盘中触板":role.label);
@@ -108,7 +109,7 @@ function details(){
   '<section><h3>归因与消息</h3>'+(evidence||'<p>本版未采到相关证据。</p>')+'</section>';
 }
 function compareRelay(active){
- const closed=active.filter(c=>end.stocks[c].pool==="closed").sort((a,b)=>sortRow(a)-sortRow(b));
+ const closed=active.filter(c=>end.stocks[c].pool==="closed"&&getRole(end,c).label!=="池价冲突").sort((a,b)=>sortRow(a)-sortRow(b));
  const front=closed.filter(c=>["梯队前排","龙头候选","并列龙头候选"].includes(getRole(end,c).label));
  const firsts=closed.filter(c=>end.stocks[c].streak===1);
  const followers=firsts.filter(c=>getRole(end,c).label==="补涨候选");

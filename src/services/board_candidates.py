@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 from math import isfinite
 
 from src.services.board_prices import history_match
+from src.services.board_outcome import pool_conflict
 
 _SHANGHAI = timezone(timedelta(hours=8))
 _MAIN = ("000", "001", "002", "003", "600", "601", "603", "605")
@@ -307,7 +308,8 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
         origin = run["sources"]["closed"]
         if not _verified_pool(run, day) or origin.get("source") != source.get("source"):
             return {}
-        return _closed(run)
+        return {code: stock for code, stock in _closed(run).items()
+                if not pool_conflict(stock, run["trade_date"], run.get("observed_at"))}
 
     prior, before = history(previous, 2), history(older, 3)
     themes, items = defaultdict(list), defaultdict(list)
@@ -342,6 +344,9 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
             reasons.append("盘后快照过期、补录或行情版本不一致")
         if code in current["sources"].get("broken", {}).get("overlap", []):
             reasons.append("涨停池与炸板池冲突")
+        conflict = pool_conflict(stock, day, current.get("observed_at"))
+        if conflict:
+            reasons.append("池价冲突：" + conflict["reason"])
         series = bars[code]
         _checks(stock, series, dates if valid else [], observed, reasons, evidence)
         recent = [series.get(dates[-n]) if len(dates) >= n else None for n in (1, 2, 3)]

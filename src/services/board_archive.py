@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from src.core.trading_calendar import get_market_now
 from src.repositories import board_archive as repo
 from src.services.market_sentiment import trading_sessions
+from src.services.board_outcome import pool_conflict
 
 logger = logging.getLogger(__name__)
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d")
@@ -189,4 +190,9 @@ def collect(database, day: date, *, theme_limit=20):
         sources["themes"] = {"status": "no_historical_membership"}
     if not themes and not any(sources[k]["status"] == "ok" for k in ("closed", "broken")):
         raise RuntimeError("No verified closing data to archive")
-    return repo.save(database, day, get_market_now("cn"), sources, stocks, themes, items)
+    observed = get_market_now("cn")
+    for stock in stocks:
+        conflict = pool_conflict(stock, day, observed.isoformat())
+        if conflict:
+            stock["pool_conflict"] = conflict
+    return repo.save(database, day, observed, sources, stocks, themes, items)
