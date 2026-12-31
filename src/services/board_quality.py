@@ -42,6 +42,7 @@ def _coverage(run):
 def _diagnostics(run, series, dates):
     closed = {s["code"] for s in run["stocks"] if s["pool"] == "closed"}
     windows, streaks = [], []
+    rejections = run["sources"].get("themes", {}).get("quote_rejections", {})
     for theme in run["themes"]:
         codes = {m["code"] for m in theme["members"]}
         if not (codes & closed):
@@ -52,6 +53,11 @@ def _diagnostics(run, series, dates):
                             ready=bool(complete and theme.get("return_window")), complete=complete,
                             valid=len(codes) - len(gaps) if gaps is not None else None,
                             failures=dict(Counter(gaps.values())) if gaps else {}, examples=list(gaps or {})[:3]))
+        if gaps and rejections:
+            windows[-1]["rejection_reasons"] = dict(Counter(rejections.get(code, {}).get("reason", reason)
+                                                            for code, reason in gaps.items()))
+            windows[-1]["rejection_examples"] = [
+                dict(code=code, **rejections[code]) for code in sorted(gaps) if code in rejections][:3]
     for stock in run["stocks"]:
         code = stock["code"]
         if code not in closed or (stock.get("streak") or 0) < 2:
@@ -187,7 +193,7 @@ def overview(run, series, dates, runs):
             price_issues.append({"code": stock["code"], "name": stock.get("name"), "reason": reason})
     history = [{"trade_date": day, "run_id": item["id"] if item else None,
                 **(_coverage(item) if item else {})} for day, item in zip(dates, runs)]
-    return {
+    result = {
         **coverage, **_diagnostics(run, series, dates), "sources": sources, "fields": fields, "history": history,
         "price_ok": prices["ok"], "price_missing": prices["missing"], "price_mismatch": prices["mismatch"],
         "references": references, "announcements": len(announcements),
@@ -199,3 +205,7 @@ def overview(run, series, dates, runs):
         "attribution_time_unknown": sum(i["kind"] == "attribution" and not i.get("published_at")
                                         for i in run["items"]),
     }
+    theme_source = run["sources"].get("themes", {})
+    if any(key in theme_source for key in ("collection_metrics", "quote_metrics")):
+        result["collection_metrics"] = {key: theme_source.get(key) for key in ("collection_metrics", "quote_metrics")}
+    return result

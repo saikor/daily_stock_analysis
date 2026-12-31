@@ -47,8 +47,10 @@ def _check_day(day: date) -> datetime:
     return now
 
 
-def _read(session, url: str, day: date, **params) -> requests.Response:
+def _read(session, url: str, day: date, *, metrics=None, **params) -> requests.Response:
     try:
+        if metrics is not None:
+            metrics["http_requests"] = metrics.get("http_requests", 0) + 1
         response = session.get(url, params=params, timeout=(4, 8))
         response.raise_for_status()
     except requests.RequestException as exc:
@@ -101,10 +103,10 @@ def _rankings(raw: bytes, errors: list[str]) -> tuple[int, list[dict]]:
     return len(entries), sorted(ranked, key=lambda row: (-row["change_pct"], row["id"]))
 
 
-def _leader_quotes(session, ranked: list[dict], day: date) -> dict:
+def _leader_quotes(session, ranked: list[dict], day: date, metrics=None) -> dict:
     """One batch of dated quotes. Reject stale, pre-close and malformed records."""
     symbols = dict.fromkeys(row["leader"] for row in ranked)
-    response = _read(session, _QUOTES_URL + ",".join(symbols), day)
+    response = _read(session, _QUOTES_URL + ",".join(symbols), day, metrics=metrics)
     now = _check_day(day)
     verified = {}
     for symbol, payload in re.findall(r'v_((?:sh|sz|bj)[0-9]{6})="([^"\r\n]*)";', response.content.decode("gb18030")):
@@ -123,7 +125,7 @@ def _leader_quotes(session, ranked: list[dict], day: date) -> dict:
     return verified
 
 
-def _members(session, board, day, errors, deadline, audit):
+def _members(session, board, day, errors, deadline, audit, metrics=None):
     key, expected = board["id"], board["expected"]
     members = {}
     pages = (expected + _PAGE_SIZE - 1) // _PAGE_SIZE
@@ -136,7 +138,7 @@ def _members(session, board, day, errors, deadline, audit):
         time.sleep(0.25)
         try:
             rows = _read(
-                session, _MEMBERS_URL, day, page=page, num=_PAGE_SIZE, sort="symbol", asc=1, node=key,
+                session, _MEMBERS_URL, day, metrics=metrics, page=page, num=_PAGE_SIZE, sort="symbol", asc=1, node=key,
             ).json()
         except (ThemeUnavailable, requests.exceptions.JSONDecodeError) as exc:
             errors.append(f"{key} page {page}: {exc}")
@@ -167,12 +169,14 @@ def _members(session, board, day, errors, deadline, audit):
     return list(members.values()), complete
 
 
-def fetch_themes(trade_date: date, limit: int = 10) -> dict:
+def fetch_themes(trade_date: date, limit: int = 10, *, metrics=None) -> dict:
     """Fetch up to 20 specific concepts, ranked by provider-reported change.
 
     'complete' means all expected rows were collected exactly once. It does
     not establish a historical effective date for the member list.
     """
+    if metrics is not None:
+        metrics["http_requests"] = 0
     _check_day(trade_date)
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("Concept limit must be between 1 and 20")
@@ -180,11 +184,11 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
     conflict_budget = 2
     deadline = time.monotonic() + 60
     with requests.Session() as session:
-        total, ranked = _rankings(_read(session, _RANK_URL, trade_date).content, errors)
+        total, ranked = _rankings(_read(session, _RANK_URL, trade_date, metrics=metrics).content, errors)
         ranked = ranked[:limit]
         if not ranked:
             raise ThemeUnavailable("No usable Sina concepts")
-        quotes = _leader_quotes(session, ranked, trade_date)
+        quotes = _leader_quotes(session, ranked, trade_date, metrics)
         for board in ranked:
             key = board["id"]
             quote = quotes.get(board["leader"])
@@ -200,7 +204,7 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
             try:
                 # The ranking can cap its count at 100 while membership continues on later pages.
                 if board["expected"] >= 100:
-                    count = _read(session, _COUNT_URL, trade_date, node=key).text.strip().strip('"')
+                    count = _read(session, _COUNT_URL, trade_date, metrics=metrics, node=key).text.strip().strip('"')
                     if not re.fullmatch(r"[1-9][0-9]{0,4}", count):
                         audit["status"] = "invalid_count"
                         raise ThemeUnavailable(f"{key}: invalid separate member count")
@@ -212,11 +216,11 @@ def fetch_themes(trade_date: date, limit: int = 10) -> dict:
                         pages = (board["expected"] + _PAGE_SIZE - 1) // _PAGE_SIZE
                         if pages <= conflict_budget:
                             conflict_budget -= pages
-                            sample, _ = _members(session, board, trade_date, errors, deadline, audit)
+                            sample, _ = _members(session, board, trade_date, errors, deadline, audit, metrics)
                             audit["verified"] = len(sample)
                         continue
                     board["expected"] = int(count)
-                members, complete = _members(session, board, trade_date, errors, deadline, audit)
+                members, complete = _members(session, board, trade_date, errors, deadline, audit, metrics)
                 audit.update(verified=len(members), status="ok" if complete else "incomplete")
             except ThemeUnavailable as exc:
                 errors.append(str(exc))

@@ -3,6 +3,7 @@
 from datetime import date, datetime, time, timedelta
 import logging
 import re
+from time import monotonic
 from urllib.parse import urlsplit
 
 from src.core.trading_calendar import get_market_now
@@ -64,8 +65,9 @@ def _valid_news(items, codes, day):
                     raise ValueError("Evidence date mismatch")
 
 
-def _fetch(sources, day, key, loader, field, validate):
+def _fetch(sources, day, key, loader, field, validate, *, metrics=None):
     """Do not silently interpret failed suppliers as empty lists or expose request secrets."""
+    started = monotonic()
     try:
         result = loader()
         if result["trade_date"] != str(day) or not result["source"]:
@@ -89,22 +91,33 @@ def _fetch(sources, day, key, loader, field, validate):
         return rows
     except Exception as exc:
         # Each independent source is a fault boundary. Only the exception class enters the report.
+        if metrics is not None:
+            metrics["error"] = type(exc).__name__
         logger.warning("Board archive %s unavailable on %s (%s)", key, day, type(exc).__name__)
         sources[key] = {"status": "unavailable", "error": type(exc).__name__,
                         "observed_at": get_market_now("cn").isoformat()}
         return []
+    finally:
+        if metrics is not None and key in sources:
+            sources[key]["collection_metrics"] = dict(metrics, duration_ms=max(0, round((monotonic() - started) * 1000)))
 
 
-def _attach_quotes(day, stocks, themes):
+def _attach_quotes(day, stocks, themes, *, audit=None):
     """Freeze independent closing quotes and a reproducible equal-weight session comparison."""
     from data_provider.board_snapshot import closing_quotes
 
+    if audit is not None:
+        audit["http_requests"] = 0
     if not any(s.get("price_fen") for s in stocks):
+        if audit is not None:
+            audit["skipped"] = "no_prices"
         return
     sessions = trading_sessions(day - timedelta(days=35), day)
     if len(sessions) < 2 or sessions[-1] != day:
+        if audit is not None:
+            audit["skipped"] = "calendar"
         return
-    quotes = closing_quotes(day, stocks, themes)
+    quotes = closing_quotes(day, stocks, themes, audit=audit) if audit is not None else closing_quotes(day, stocks, themes)
     if not quotes:
         logger.warning("No dated closing quotes available on %s", day)
     for stock in stocks:
@@ -174,18 +187,29 @@ def collect(database, day: date, *, theme_limit=20):
     else:
         sources["news"] = {"status": "skipped" if sources["closed"]["status"] != "ok" else "ok", "count": 0}
 
-    themes = []
+    themes, attempt = [], {}
     if day == now.date():
-        themes = _fetch(sources, day, "themes", lambda: fetch_themes(day, limit=theme_limit),
-                        "themes", _valid_themes)
+        metrics = {}
+        themes = _fetch(sources, day, "themes", lambda: fetch_themes(day, limit=theme_limit, metrics=metrics),
+                        "themes", _valid_themes, metrics=metrics)
+        attempt["themes"] = sources["themes"]["collection_metrics"].copy()
         if get_market_now("cn").date() == day:
+            audit, started = {}, monotonic()
             try:
-                _attach_quotes(day, stocks, themes)
+                _attach_quotes(day, stocks, themes, audit=audit)
             except Exception as exc:
+                audit["error"] = type(exc).__name__
                 logger.warning("Optional closing snapshot unavailable (%s)", type(exc).__name__)
+            finally:
+                details = audit.pop("rejections", {})
+                sources["themes"]["quote_metrics"] = dict(audit, duration_ms=max(0, round((monotonic() - started) * 1000)))
+                attempt["closing_quotes"] = sources["themes"]["quote_metrics"].copy()
+                if details:
+                    sources["themes"]["quote_rejections"] = details
         if get_market_now("cn").date() != day:
             themes = []
-            sources["themes"] = {"status": "unavailable", "error": "date_changed"}
+            measured = {k: v for k, v in sources["themes"].items() if k in ("collection_metrics", "quote_metrics")}
+            sources["themes"] = {"status": "unavailable", "error": "date_changed", **measured}
     else:
         sources["themes"] = {"status": "no_historical_membership"}
     if not themes and not any(sources[k]["status"] == "ok" for k in ("closed", "broken")):
@@ -195,4 +219,7 @@ def collect(database, day: date, *, theme_limit=20):
         conflict = pool_conflict(stock, day, observed.isoformat())
         if conflict:
             stock["pool_conflict"] = conflict
-    return repo.save(database, day, observed, sources, stocks, themes, items)
+    result = repo.save(database, day, observed, sources, stocks, themes, items)
+    if attempt:
+        result["collection_attempt"] = dict(observed_at=observed.isoformat(), **attempt)
+    return result

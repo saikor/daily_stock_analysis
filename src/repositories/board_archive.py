@@ -42,7 +42,8 @@ def _content(value):
     """Collection timestamps and durations are not revisions of the market data."""
     if isinstance(value, dict):
         return {k: _content(v) for k, v in value.items()
-                if k not in {"collected_at", "observed_at", "fetched_at", "duration_ms", "first_seen_at"}}
+                if k not in {"collected_at", "observed_at", "fetched_at", "duration_ms", "first_seen_at",
+                             "collection_metrics", "quote_metrics"}}
     if isinstance(value, list):
         return [_content(v) for v in value]
     return value

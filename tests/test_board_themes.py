@@ -66,7 +66,8 @@ def test_paged_current_concepts_have_observation_not_historical_effective_time(r
     monkeypatch.setattr(source, "_PAGE_SIZE", 1)
     calls, results = responses
     results.extend([_ranking(), _response(_quote()), _response([_member()]), _response([_member("000002")])])
-    result = source.fetch_themes(DAY, limit=1)
+    metrics = {}
+    result = source.fetch_themes(DAY, limit=1, metrics=metrics)
     assert result["errors"] == [] and result["total"] == 3
     assert result["source"] == "sina_concept" and result["trade_date"] == "2026-12-15"
     assert len(result["themes"]) == 1
@@ -79,6 +80,26 @@ def test_paged_current_concepts_have_observation_not_historical_effective_time(r
     assert theme["leader_quote_at"] == "2026-12-15T16:00:00+08:00"
     assert calls[1][0].endswith("sz000001")
     assert [(p["node"], p["page"]) for _, p in calls[2:]] == [("gn_001", 1), ("gn_001", 2)]
+    assert metrics == {"http_requests": len(calls)} == {"http_requests": 4}
+
+
+def test_failed_theme_request_is_measured_without_exposing_request_context(responses):
+    calls, results = responses
+    results.append(requests.ConnectionError("private request context"))
+    metrics = {}
+    with pytest.raises(source.ThemeUnavailable):
+        source.fetch_themes(DAY, metrics=metrics)
+    assert metrics == {"http_requests": 1} and len(calls) == 1
+
+
+def test_theme_request_count_includes_independent_count_and_all_member_pages(responses):
+    calls, results = responses
+    members = [_member(f"{i:06}") for i in range(1, 101)]
+    results.extend([_ranking(100), _response(_quote()), _response('"100"'),
+                    _response(members[:80]), _response(members[80:])])
+    metrics = {}
+    result = source.fetch_themes(DAY, limit=1, metrics=metrics)
+    assert result["themes"][0]["complete"] and metrics["http_requests"] == len(calls) == 5
 
 
 @pytest.mark.parametrize("when", [NOW - timedelta(days=1), NOW + timedelta(days=1), NOW.replace(hour=14)])

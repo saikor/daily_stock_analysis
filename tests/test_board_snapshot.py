@@ -60,8 +60,11 @@ def test_duplicate_quote_and_budget(monkeypatch):
 
     monkeypatch.setattr(provider.requests, "get", fetch)
     stocks = [dict(code=str(600000 + i), price_fen=1210, pool="closed") for i in range(301)]
-    assert list(provider.closing_quotes(DAY, stocks, [])) == ["600000"]
+    audit = {}
+    assert list(provider.closing_quotes(DAY, stocks, [], audit=audit)) == ["600000"]
     assert len(calls) == 2
+    assert audit["http_requests"] == 2 and audit["valid_quotes"] == 1
+    assert audit["requested_symbols"] == 301 and audit["http_status"] == 429
 
 
 def _scenario(monkeypatch, patch=None):
@@ -117,6 +120,64 @@ def test_members_with_unusable_quotes_never_contribute_to_equal_weight(monkeypat
     board_archive._attach_quotes(DAY, [stock], [theme])
     assert "return_window" not in theme and "closing_quote" in stock
     assert list(theme["quote_gaps"].values()) == ["volume", "early", "date", "duplicate", "invalid", "missing"]
+
+
+@pytest.mark.parametrize(("patch", "reason", "field", "category"), [
+    ({2: "600123"}, "symbol", "code", "invalid"),
+    ({30: ""}, "timestamp", "quote_at", "invalid"),
+    ({30: "20260230160000"}, "timestamp", "quote_at", "invalid"),
+    ({3: "bad"}, "number", "close", "invalid"),
+    ({3: "12.1001"}, "number", "close", "invalid"),
+    ({47: "bad"}, "number", "limit_up", "invalid"),
+    ({6: "0.5"}, "number", "volume", "invalid"),
+    ({4: "--"}, "price", "reference", "invalid"),
+    ({3: "0"}, "price", "close", "invalid"),
+    ({34: "15"}, "ohlc", None, "invalid"),
+    ({1: ""}, "name", "name", "invalid"),
+    ({30: "20261216160000"}, "date", "quote_at", "date"),
+    ({30: "20261217170000"}, "future", "quote_at", "date"),
+    ({30: "20261217145959"}, "early", "quote_at", "early"),
+    ({6: "0"}, "volume", "volume", "volume"),
+])
+def test_rejection_detail_preserves_the_existing_coarse_category(patch, reason, field, category):
+    rejected, details = {}, {}
+    assert not provider._parse(_quote("600000", patch), ["sh600000"], DAY, NOW,
+                               rejected=rejected, details=details)
+    assert rejected == {"600000": category}
+    assert details["600000"]["reason"] == reason
+    assert details["600000"].get("field") == field
+
+
+def test_short_duplicate_and_valid_quotes_have_unambiguous_bounded_evidence():
+    rejected, details = {}, {}
+    short = b'v_sh600000="old~two";'
+    assert not provider._parse(short, ["sh600000"], DAY, NOW, rejected=rejected, details=details)
+    assert details["600000"] == dict(reason="fields", field="field_count", value="2")
+    good = _quote("600000", {47: "--"})
+    assert provider._parse(good, ["sh600000"], DAY, NOW, rejected=rejected, details=details)
+    assert not rejected and not details  # Missing optional limits stay accepted, exactly as before.
+    assert not provider._parse(good + good, ["sh600000"], DAY, NOW, rejected=rejected, details=details)
+    assert details["600000"] == {"reason": "duplicate"}
+    bad = _quote("600000", {3: "x" * 1000})
+    assert not provider._parse(bad, ["sh600000"], DAY, NOW, details=details)
+    assert len(details["600000"]["value"]) == 48
+
+
+def test_quote_request_exception_is_counted_once_without_retry(monkeypatch):
+    import requests
+
+    calls = []
+
+    def failed(*args, **kwargs):
+        calls.append(args)
+        raise requests.ConnectionError("private request context")
+
+    monkeypatch.setattr(provider.requests, "get", failed)
+    stocks = [dict(code="600000", pool="closed", price_fen=1210)]
+    audit = {}
+    assert provider.closing_quotes(DAY, stocks, [], audit=audit) == {}
+    assert len(calls) == audit["http_requests"] == 1
+    assert audit["stop"] == "ConnectionError" and "private" not in str(audit)
 
 
 @pytest.mark.parametrize("mode", ["matched", "volume", "date", "source", "late", "absent"])

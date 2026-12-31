@@ -25,6 +25,8 @@ def _summary(run):
     gaps = run["sources"].get("news", {}).get("attribution_gaps")
     if gaps:
         result["attribution_gaps"] = gaps
+    if run.get("collection_attempt"):
+        result["collection_attempt"] = run["collection_attempt"]
     return result
 
 
@@ -88,7 +90,8 @@ def main(argv=None):
         print(json.dumps(_summary(result)), flush=True)
         if not args.skip_prices:
             price_days.append(day)
-        if any(source["status"] not in ("ok", "no_historical_membership") for source in result["sources"].values()):
+        if ((not result["is_backfill"] and result["quality"] != "complete")
+                or any(source["status"] not in ("ok", "no_historical_membership") for source in result["sources"].values())):
             status = 1
     if price_days:
         prices = fill_prices(database, price_days, sina_only=args.price_source == "sina")

@@ -47,7 +47,7 @@ def providers(monkeypatch):
         closed=[_stock("000001", 2)], broken=[_stock("000002")],
     )
 
-    def themes(day, limit):
+    def themes(day, limit, **kwargs):
         assert day == case.now.date()
         return _response(day, themes=[{
             "id": "id1", "name": "主题", "expected": 2, "complete": True,
@@ -76,7 +76,7 @@ def test_count_conflicts_and_quote_gaps_are_frozen_by_revision(db, providers, mo
     original = board_themes.fetch_themes
     check = dict(id="gn_sample", name="样本", ranked=100, node=99, pages=[80, 20], verified=100, status="conflict")
 
-    def themes(day, limit):
+    def themes(day, limit, **kwargs):
         data = original(day, limit)
         data["themes"][0]["quote_gaps"] = {"000002": "volume"}
         return dict(data, checks=[check], errors=["gn_sample: mismatch"])
@@ -95,6 +95,95 @@ def test_count_conflicts_and_quote_gaps_are_frozen_by_revision(db, providers, mo
         assert repo.detail(session, second["id"])["sources"]["themes"]["checks"][0]["node"] == 98
 
 
+def test_collection_measurements_are_frozen_but_do_not_create_market_revisions(db, providers, monkeypatch):
+    from data_provider import board_snapshot
+    from src.services import board_quality
+
+    original = board_themes.fetch_themes
+    case = SimpleNamespace(calls=4, bad="old~two", step=0.125, clock=0)
+
+    def themes(day, limit, *, metrics):
+        metrics["http_requests"] = case.calls
+        return original(day, limit)
+
+    def ticks():
+        case.clock += case.step
+        return case.clock
+
+    fields = [""] * 62
+    for i, value in {1: "测试", 2: "000001", 3: "12.10", 4: "11", 5: "11.1", 6: "1000",
+                     30: "20261215161000", 33: "12.10", 34: "11", 47: "12.10", 48: "9.90", 61: "GP-A"}.items():
+        fields[i] = value
+
+    def response(*args, **kwargs):
+        body = 'v_sz000001="' + '~'.join(fields) + '";v_sz000002="' + case.bad + '";'
+        return SimpleNamespace(status_code=200, content=body.encode("gb18030"))
+
+    providers.closed[0]["price_fen"] = 1210
+    providers.broken[0]["price_fen"] = 1100
+    monkeypatch.setattr(board_themes, "fetch_themes", themes)
+    monkeypatch.setattr(archive, "monotonic", ticks)
+    monkeypatch.setattr(archive, "trading_sessions", lambda start, end: [TODAY - timedelta(days=1), TODAY])
+    monkeypatch.setattr(board_snapshot, "get_market_now", lambda _: providers.now)
+    monkeypatch.setattr(board_snapshot.requests, "get", response)
+    first = archive.collect(db, TODAY)
+    with db.session_scope() as session:
+        frozen = repo.detail(session, first["id"])
+        source = frozen["sources"]["themes"]
+        assert source["collection_metrics"] == dict(http_requests=4, duration_ms=125)
+        assert source["quote_metrics"] == dict(http_requests=1, requested_symbols=2, valid_quotes=1, duration_ms=125)
+        assert source["quote_rejections"] == {"000002": dict(reason="fields", field="field_count", value="2")}
+        quality = board_quality.overview(frozen, {}, [str(TODAY)], [frozen])
+        window, = quality["theme_windows"]
+        assert window["failures"] == {"invalid": 1} and window["rejection_reasons"] == {"fields": 1}
+        assert window["rejection_examples"] == [dict(code="000002", reason="fields", field="field_count", value="2")]
+    case.step, case.calls = 0.25, 7
+    repeated = archive.collect(db, TODAY)
+    assert repeated["action"] == "unchanged"
+    assert repeated["sources"]["themes"]["collection_metrics"]["http_requests"] == 4
+    assert board_review._summary(repeated)["collection_attempt"]["themes"] == dict(http_requests=7, duration_ms=250)
+    case.bad = "old~two~three"
+    revised = archive.collect(db, TODAY)
+    assert revised["id"] != first["id"]
+    with db.session_scope() as session:
+        assert repo.detail(session, first["id"]) == frozen
+        source = repo.detail(session, revised["id"])["sources"]["themes"]
+        assert source["quote_rejections"]["000002"]["value"] == "3"
+
+
+def test_failed_theme_stage_retains_measured_calls_and_elapsed_time(db, providers, monkeypatch):
+    from data_provider import board_themes
+
+    def failed(day, limit, *, metrics):
+        metrics["http_requests"] = 1
+        raise board_themes.ThemeUnavailable("unavailable")
+
+    monkeypatch.setattr(board_themes, "fetch_themes", failed)
+    run = archive.collect(db, TODAY)
+    assert run["quality"] == "partial"
+    source = run["sources"]["themes"]
+    assert source["status"] == "unavailable" and source["collection_metrics"]["http_requests"] == 1
+    assert source["collection_metrics"]["error"] == "ThemeUnavailable"
+    assert source["collection_metrics"]["duration_ms"] >= 0
+
+
+def test_cross_midnight_drops_membership_but_preserves_measured_calls(db, providers, monkeypatch):
+    original = board_themes.fetch_themes
+
+    def themes(day, limit, *, metrics):
+        result = original(day, limit)
+        metrics["http_requests"] = 3
+        providers.now += timedelta(days=1)
+        return result
+
+    monkeypatch.setattr(board_themes, "fetch_themes", themes)
+    run = archive.collect(db, TODAY)
+    assert run["sources"]["themes"]["error"] == "date_changed" and run["theme_count"] == 0
+    assert run["sources"]["themes"]["collection_metrics"]["http_requests"] == 3
+    assert run["collection_attempt"]["themes"]["http_requests"] == 3
+    assert "closing_quotes" not in run["collection_attempt"]
+
+
 def test_pool_limit_conflict_is_frozen_without_reclassifying_or_losing_rows(db, providers, monkeypatch):
     from copy import deepcopy
     from data_provider import board_snapshot
@@ -107,7 +196,7 @@ def test_pool_limit_conflict_is_frozen_without_reclassifying_or_losing_rows(db, 
                         [TODAY - timedelta(days=1), TODAY] if start < end else [TODAY])
     quote = dict(name=stock["name"], source="tencent", quote_at="2026-12-15T16:14:30+08:00",
                  close_fen=3080, limit_up_fen=3080)
-    monkeypatch.setattr(board_snapshot, "closing_quotes", lambda *a: {stock["code"]: deepcopy(quote)})
+    monkeypatch.setattr(board_snapshot, "closing_quotes", lambda *a, **kw: {stock["code"]: deepcopy(quote)})
     first = archive.collect(db, TODAY)
     assert first["quality"] == "partial" and (first["closed"], first["broken"]) == (1, 1)
     assert archive.collect(db, TODAY)["action"] == "unchanged"
@@ -127,6 +216,31 @@ def test_pool_limit_conflict_is_frozen_without_reclassifying_or_losing_rows(db, 
         assert repo.detail(session, first["id"]) == run
         assert not any(s.get("pool_conflict") for s in repo.detail(session, second["id"])["stocks"])
     assert stock == original
+
+
+def test_cli_pool_conflict_exits_partial_even_when_supplier_statuses_are_ok(db, providers, monkeypatch, tmp_path, capsys):
+    from data_provider import board_snapshot
+
+    providers.broken[0]["price_fen"] = 3080
+    quote = dict(name="测试", source="tencent", quote_at="2026-12-15T16:14:30+08:00",
+                 close_fen=3080, limit_up_fen=3080, pre_close_fen=2567,
+                 open_fen=2686, high_fen=3080, low_fen=2655)
+    monkeypatch.setattr(archive, "trading_sessions", lambda start, end: [TODAY - timedelta(days=1), TODAY])
+    monkeypatch.setattr(board_snapshot, "closing_quotes", lambda *a, **kw: {"000002": quote})
+    monkeypatch.setattr(board_review.DatabaseManager, "get_instance", lambda: db)
+    assert board_review.main(["--date", str(TODAY), "--skip-prices", "--output", str(tmp_path)]) == 1
+    record = json.loads(capsys.readouterr().out.splitlines()[0])
+    assert record["quality"] == "partial" and all(v == "ok" for v in record["sources"].values())
+    assert "collection_attempt" in record
+
+
+def test_cli_historical_membership_gap_keeps_the_existing_backfill_exit_rule(db, providers, monkeypatch, tmp_path):
+    current = archive.collect(db, TODAY)
+    legacy = dict(current, is_backfill=True, quality="partial",
+                  sources=dict(current["sources"], themes={"status": "no_historical_membership"}))
+    monkeypatch.setattr(board_review.DatabaseManager, "get_instance", lambda: db)
+    monkeypatch.setattr(board_review, "collect", lambda *a, **kw: legacy)
+    assert board_review.main(["--date", str(TODAY), "--skip-prices", "--output", str(tmp_path)]) == 0
 
 
 def test_repeated_observation_and_amendment_keep_first_seen(db, providers):

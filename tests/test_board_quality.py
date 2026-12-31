@@ -24,6 +24,29 @@ def _overview(run, series=None):
     return overview(run, series or {}, ["2026-12-14", "2026-12-15"], [None, run])
 
 
+def test_old_archives_do_not_gain_invented_measurements_or_rejection_details():
+    run = _run()
+    run["themes"][0]["quote_gaps"] = {"000001": "invalid"}
+    q = _overview(run)
+    assert "collection_metrics" not in q
+    assert q["theme_windows"][0]["failures"] == {"invalid": 1}
+    assert "rejection_reasons" not in q["theme_windows"][0]
+
+
+def test_new_measurements_and_precise_rejections_do_not_replace_coarse_contracts():
+    run = _run()
+    run["sources"]["themes"].update(collection_metrics=dict(http_requests=3, duration_ms=1500),
+                                    quote_metrics=dict(http_requests=0, duration_ms=0, skipped="calendar"),
+                                    quote_rejections={"000001": dict(reason="fields", field="field_count", value="32")})
+    run["themes"][0]["quote_gaps"] = {"000001": "invalid"}
+    original = deepcopy(run)
+    q = _overview(run)
+    assert q["collection_metrics"]["quote_metrics"]["http_requests"] == 0
+    assert q["theme_windows"][0]["failures"] == {"invalid": 1}
+    assert q["theme_windows"][0]["rejection_reasons"] == {"fields": 1}
+    assert run == original
+
+
 def test_diagnostics_distinguish_unknown_legacy_and_invalid_quotes():
     run = _run()
     run["sources"]["themes"]["errors"] = ["gn_a: invalid separate member count"]

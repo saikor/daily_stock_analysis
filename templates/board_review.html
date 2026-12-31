@@ -158,18 +158,31 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% else %}榜单 {{ check.ranked }} · 独立计数 {{ check.node if check.node is not none else '未取得' }} · 分页行数 {{ check.pages|join(' / ') if check.pages else '未取得' }} · 通过校验 {{ check.verified }} 行。
 {% if check.status == 'conflict' %}数量冲突，整份名单不参与比较。{% else %}名单未核齐，不参与比较。{% endif %}{% endif %}</p>
 {% endfor %}
-{% set gaps = {'invalid':'格式或价格异常','duplicate':'重复报价','date':'日期或时间不符','early':'早于收盘','volume':'无有效成交量','missing':'未返回','budget':'超出请求预算','request':'批次失败','stopped':'后续批次停采'} %}
-{% if q.theme_windows %}
-<details class="diagnosis" id="theme-coverage"><summary>题材等权收益 <span>{{ q.window_ready }}/{{ q.theme_windows|length }} 个题材可比较</span></summary>
+{% set gaps = {'invalid':'格式或价格异常（未记录细分）','duplicate':'重复报价','date':'日期或时间不符','early':'早于收盘','volume':'无有效成交量','missing':'未返回','budget':'超出请求预算','request':'批次失败','stopped':'后续批次停采','fields':'报价字段不全','symbol':'证券代码不符','timestamp':'时间格式无效','number':'数值格式或精度异常','price':'价格缺失或非正','ohlc':'开高低收不自洽','name':'名称为空','future':'报价晚于采集'} %}
+{% set measured = q.get('collection_metrics', {}) %}
+{% if q.theme_windows or measured %}
+<details class="diagnosis" id="theme-coverage"><summary>题材等权收益 <span>{% if q.theme_windows %}{{ q.window_ready }}/{{ q.theme_windows|length }} 个题材可比较{% else %}暂无含涨停股的已采题材{% endif %}</span></summary>
 <small>只列出名单中含当日涨停股的题材。成分名单和所有收盘报价均有效时才计算等权收益。</small>
+{% for key,label in [('collection_metrics','题材名单阶段'),('quote_metrics','收盘报价阶段')] %}
+{% set meter = measured.get(key) or {} %}
+<div class="row"><b>{{ label }}</b>
+<span>耗时 {{ ('%.3f'|format(meter.duration_ms / 1000)) ~ ' 秒' if meter.get('duration_ms') is not none else '未记录' }}</span>
+<span>请求调用 {{ meter.http_requests if meter.get('http_requests') is not none else '未记录' }}{% if meter.get('http_requests') is not none %} 次{% endif %}</span>
+{% if meter.get('requested_symbols') is not none %}<span>有效报价 {{ meter.valid_quotes if meter.get('valid_quotes') is not none else '未记录' }}/{{ meter.requested_symbols }} 只</span>{% endif %}
+{% if meter.get('stop') or meter.get('error') %}<span class="pill warn">阶段中断{% if meter.get('http_status') %} · HTTP {{ meter.http_status }}{% endif %}</span>{% endif %}
+{% if meter.get('skipped') %}<span class="pill warn">未满足采集条件，已跳过</span>{% endif %}</div>
+{% endfor %}
+<small>阶段耗时包含该阶段的等待与校验，不等于整批采集耗时。请求调用按实际发起计数，含失败调用；旧档未记录时不推算。</small>
 {% for w in q.theme_windows|sort(attribute='ready') %}
 <div class="row"><b>{{ w.name }}</b>
 {% if w.ready %}<span class="pill">已核齐 {{ w.count }} 只</span>
 {% elif not w.complete %}<span class="pill warn">名单未核齐</span>
 {% elif w.valid is none %}{{ w.count }} 只成分 · 无完整收益，未记录逐股原因
 {% else %}<span class="pill warn">有效报价 {{ w.valid }}/{{ w.count }}</span>
-{% for reason,n in w.failures.items() %}<span>{{ gaps.get(reason,'其他') }} {{ n }} 只</span>{% endfor %}
+{% for reason,n in w.get('rejection_reasons', w.failures).items() %}<span>{{ gaps.get(reason,'其他') }} {{ n }} 只</span>{% endfor %}
 {% if w.examples %}<small>缺口示例 {{ w.examples|join('、') }}</small>{% endif %}
+{% set field_names = {'field_count':'字段数','code':'报价代码','quote_at':'报价时间','close':'收盘','reference':'昨收','open':'开盘','high':'最高','low':'最低','limit_up':'涨停限价','limit_down':'跌停限价','volume':'成交量','name':'名称'} %}
+{% for e in w.get('rejection_examples', []) %}<small>{{ e.code }} · {{ gaps.get(e.reason, '其他') }}{% if e.get('field') %} · {{ field_names.get(e.field, e.field) }}：{{ e.value if e.value else '空值' }}{% endif %}</small>{% endfor %}
 {% endif %}</div>{% endfor %}
 </details>
 {% endif %}
