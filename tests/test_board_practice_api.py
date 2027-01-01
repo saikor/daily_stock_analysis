@@ -128,6 +128,27 @@ def _post(client, url, body=None, *, status=200):
     return response.json()
 
 
+def test_cross_year_plan_and_reveal_keep_real_calendar_and_cutoff(practice):
+    client, db = practice
+    day, target = date(2026, 12, 31), date(2027, 1, 4)
+    db.now = _at(day)
+    sources = {key: {"status": "ok", "source": "test"} for key in ("closed", "broken", "themes", "news")}
+    stocks = [dict(code=CODE, name="跨年样本", pool="closed", price_fen=1100, streak=1)]
+    rid = repo.save(db, day, _at(day, "16:00"), sources, stocks, [], [])["id"]
+    view = _sheet(client, rid)
+    assert (view["next_date"], view["mode"]) == (str(target), "plan")
+    attempt = _post(client, ATTEMPTS, _decision(client, rid))
+    assert attempt["card"]["next_date"] == str(target)
+    db.now = _at(date(2027, 1, 1))
+    assert _post(client, f"{ATTEMPTS}/{attempt['id']}/reveal", status=409)["error"] == "not_due"
+    db.now = _at(target)
+    assert _post(client, f"{ATTEMPTS}/{attempt['id']}/reveal", status=409)["error"] == "missing_target"
+    # A later available archive must not stand in for the immediately next session.
+    repo.save(db, date(2027, 1, 5), _at(date(2027, 1, 5), "16:00"), sources, stocks, [], [])
+    assert _post(client, f"{ATTEMPTS}/{attempt['id']}/reveal", status=409)["error"] == "missing_target"
+    assert client.get(f"{ATTEMPTS}/{attempt['id']}").json()["card"] == attempt["card"]
+
+
 def test_book_is_private_html_without_preloaded_personal_notes(practice):
     client, db = practice
     _post(client, ATTEMPTS, _decision(client, _archive(db)))

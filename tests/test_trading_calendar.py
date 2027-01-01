@@ -2,7 +2,7 @@
 """Regression tests for effective trading date resolution."""
 
 import json
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from typing import Optional
 import unittest
@@ -238,6 +238,43 @@ class NextTradingDateTestCase(unittest.TestCase):
         with patch.object(trading_calendar, "_XCALS_AVAILABLE", False):
             self.assertIsNone(trading_calendar.get_next_trading_date("cn", date(2024, 9, 30)))
         self.assertIsNone(trading_calendar.get_next_trading_date("unknown", date(2024, 9, 30)))
+
+
+@unittest.skipUnless(trading_calendar._XCALS_AVAILABLE, "exchange-calendars is not installed")
+class XSHG2027CalendarTestCase(unittest.TestCase):
+    """Exercise the installed calendar, including its finite knowledge boundary."""
+
+    def test_cross_year_next_session_is_verified(self):
+        self.assertEqual(trading_calendar.get_next_trading_date("cn", date(2026, 12, 31)), date(2027, 1, 4))
+        self.assertEqual(trading_calendar.get_next_trading_date("cn", date(2027, 1, 3)), date(2027, 1, 4))
+
+    def test_full_year_matches_published_sse_closures(self):
+        # SSE notice 2026-12-23, 上证函〔2026〕4229号. Weekends remain closed,
+        # including government make-up workdays. Do not extrapolate another year.
+        # https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml
+        closures = pd.to_datetime([
+            "2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10",
+            "2027-02-11", "2027-02-12", "2027-04-05", "2027-05-03", "2027-05-04",
+            "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-01", "2027-10-04",
+            "2027-10-05", "2027-10-06", "2027-10-07",
+        ])
+        expected = pd.bdate_range("2027-01-01", "2027-12-31").difference(closures)
+        actual = trading_calendar.get_trading_dates("cn", date(2027, 1, 1), date(2027, 12, 31))
+        self.assertIsNotNone(actual)
+        self.assertEqual(list(actual), list(expected))
+        for day in (date(2027, 1, 31), date(2027, 2, 14), date(2027, 5, 8),
+                    date(2027, 9, 26), date(2027, 10, 9)):
+            with self.subTest(day=day):
+                self.assertFalse(trading_calendar.is_market_open("cn", day))
+
+    def test_unpublished_range_still_fails_closed(self):
+        cal = trading_calendar.xcals.get_calendar("XSHG")
+        last = cal.last_session.date()
+        beyond = last + timedelta(days=1)
+        self.assertIsNone(trading_calendar.get_next_trading_date("cn", last))
+        self.assertIsNone(trading_calendar.get_trading_dates("cn", beyond, beyond))
+        self.assertEqual(trading_calendar.infer_market_phase("cn", datetime.combine(beyond, time(10))),
+                         trading_calendar.MarketPhase.UNKNOWN)
 
 
 class EffectiveTradingDateTestCase(unittest.TestCase):

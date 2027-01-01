@@ -398,6 +398,18 @@ def test_cli_closed_day_uses_no_network_and_repeat_export(db, providers, monkeyp
     assert (tmp_path / "index.html").exists()
 
 
+def test_new_year_holiday_uses_real_calendar_without_calling_sources(db, monkeypatch, tmp_path):
+    """A timer on a weekday holiday must skip, not fail or request market data."""
+    monkeypatch.setattr(board_review.DatabaseManager, "get_instance", lambda: db)
+    monkeypatch.setattr(board_review, "get_market_now",
+                        lambda _: datetime.fromisoformat("2027-01-01T16:40:00+08:00"))
+    monkeypatch.setattr(board_review, "collect", lambda *a, **kw: pytest.fail("unexpected collection"))
+    assert board_review.main(["--output", str(tmp_path)]) == 0
+    with db.session_scope() as session:
+        assert repo.history(session) == []
+    assert not (tmp_path / "index.html").exists()
+
+
 @pytest.mark.parametrize("flags,stopped,expected", [
     (["--skip-prices"], False, 0), (["--price-source", "sina"], False, 0),
     ([], True, 0), ([], False, 1),
