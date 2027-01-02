@@ -63,6 +63,33 @@ def _response(*rows, source="eastmoney"):
     return {"source": source, "url": "https://example.org/history", "rows": list(rows)}
 
 
+@pytest.mark.parametrize("case", ["missing", "same", "wrong_day", "early", "partial", "unsupported", "cross"])
+def test_same_source_conflict_requires_existing_usable_dated_proof(case):
+    from copy import deepcopy
+
+    prior = dict(_bar(PREVIOUS), source="eastmoney", observed_at=f"{PREVIOUS}T16:00:00+08:00")
+    current = dict(_bar(TODAY), source="eastmoney", observed_at=f"{TODAY}T16:00:00+08:00",
+                   comparison_history={str(PREVIOUS): {k: prior[k] for k in board_prices.OHLCV}})
+    if case != "same":
+        current["comparison_history"][str(PREVIOUS)]["volume_shares"] += 1
+    if case == "missing":
+        current.pop("comparison_history")
+    elif case == "wrong_day":
+        current["observed_at"] = f"{PREVIOUS}T16:00:00+08:00"
+    elif case == "early":
+        current["observed_at"] = f"{TODAY}T15:29:59+08:00"
+    elif case == "partial":
+        prior["full_day"] = False
+    elif case == "unsupported":
+        current["source"] = prior["source"] = "sina"
+    elif case == "cross":
+        prior["source"] = "tencent"
+    bars = [current, prior]
+    original = deepcopy(bars)
+    assert board_prices.same_source_history_conflicts(bars) == []
+    assert bars == original
+
+
 def _bars(db):
     with db.session_scope() as session:
         return {
@@ -278,10 +305,11 @@ def _wire_history(wire, source, rows, **kwargs):
 
 @pytest.mark.parametrize("source", ["eastmoney", "tencent"])
 @pytest.mark.parametrize("conflict", [None, *board_prices.OHLCV])
-def test_http_to_archive_keeps_cross_weekend_proof_and_original_history(db, wire, source, conflict):
+@pytest.mark.parametrize("same_source", [False, True])
+def test_http_to_archive_keeps_cross_weekend_proof_and_original_history(db, wire, source, conflict, same_source):
     friday, monday = date(2026, 12, 18), date(2026, 12, 21)
     prior, current = _bar(friday), _bar(monday, 1100, volume=6000)
-    other = "tencent" if source == "eastmoney" else "eastmoney"
+    other = source if same_source else "tencent" if source == "eastmoney" else "eastmoney"
     _wire_history(wire, other, [prior])
     board_prices._store(db, "000001", friday, 1000, board_daily.fetch_daily("000001", friday))
     before = _bars(db)
@@ -300,6 +328,12 @@ def test_http_to_archive_keeps_cross_weekend_proof_and_original_history(db, wire
     with db.session_scope() as session:
         bars = {b["date"]: b for b in repo.daily_bars(session, ["000001"], [friday, monday])["000001"]}
     assert board_prices.history_match(bars[str(monday)], bars[str(friday)]) == ("conflict" if conflict else "matched"), bars
+    detected = board_prices.same_source_history_conflicts(list(bars.values()))
+    assert bool(detected) == bool(same_source and conflict)
+    if detected:
+        assert detected[0]["source"] == source
+        assert detected[0]["fields"][conflict] == {
+            "original": prior[conflict], "comparison": changed[conflict]}
     calls = wire.call_count
     assert board_prices.fill_prices(db, [monday], interval=0)["requested"] == 0
     assert wire.call_count == calls and _bars(db) == after

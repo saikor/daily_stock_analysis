@@ -3,7 +3,7 @@
 {% set checks = {'legacy':'旧版计数异常','invalid_count':'计数无效','incomplete':'名单未核齐','conflict':'数量冲突'} %}
 {% set windows = {'incomplete':'名单未核齐','quotes':'报价不全','unrecorded':'未记录逐股原因'} %}
 {% set failures = dict(gaps, conflict='缺口原因冲突') %}
-{% set sources = {'same':'原始同源','matched':'跨源核验一致','conflict':'跨源量价冲突','unknown':'跨源缺同批核验','missing':'日线缺失或冲突'} %}
+{% set sources = {'same':'原始同源','matched':'跨源核验一致','conflict':'同批量价冲突（同源或跨源）','unknown':'跨源缺同批核验','missing':'日线缺失或冲突'} %}
 {% macro meter(label,value,total,empty) -%}
 <span class="trend-metric"><small>{{ label }}</small>
 {% if value is not none and total %}<b>{{ value }}/{{ total }}</b>
@@ -45,5 +45,5 @@
 <div class="trend-absent">{{ d.trade_date }}　{% if d.kind == 'backfill' %}<a href="{{ href }}">#{{ d.run_id }} 补采</a> · 不参与趋势{% else %}缺档 · 无当日记录{% endif %}</div>
 {% endif %}
 {% endfor %}
-<p>匹配按已存触板股去重，完整名单只覆盖部分题材。等权收益只统计含涨停股的已采题材。同源比较当日与前一交易日，跨源核验一致另列。日线按现有本地资料核对，可能含后续补齐。无样本或未知不作零值。</p>
+<p>匹配按已存触板股去重，完整名单只覆盖部分题材。等权收益只统计含涨停股的已采题材。同源比较当日与前一交易日，已有历史凭据冲突的另列，不计入原始同源；原始同源不代表逐项核验通过，跨源核验一致另列。日线按现有本地资料核对，可能含后续补齐。无样本或未知不作零值。</p>
 </details>

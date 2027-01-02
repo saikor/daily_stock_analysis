@@ -94,6 +94,42 @@ def test_run_history_day_limit_and_frozen_detail(archive):
     assert "groups" not in detail and "bars" not in detail["stocks"][0]
 
 
+def test_same_source_history_conflict_is_shared_by_api_dynamic_and_offline_without_writes(archive, tmp_path):
+    from sqlalchemy import select
+    from src.services import board_report
+
+    client, db = archive
+    _save(db, day=PREVIOUS)
+    rid = _save(db)
+    fields = dict(open_fen=904, high_fen=960, low_fen=899, close_fen=960, volume_shares=11200)
+    with db.session_scope() as session:
+        for day in (PREVIOUS, DAY):
+            detail = dict(fields, date=str(day), pre_close_fen=None, amount_yuan=None)
+            if day == DAY:
+                detail.update(open_fen=1000, high_fen=1056, low_fen=995, close_fen=1056,
+                              comparison_history={str(PREVIOUS): dict(fields, volume_shares=18200)})
+            session.add(BoardArchiveBar(code="000001", trade_date=day, source="eastmoney",
+                                        detail=json.dumps(detail), observed_at=datetime(day.year, day.month, day.day, 8)))
+    with db.session_scope() as session:
+        raw_before = list(session.execute(select(BoardArchiveBar.__table__)))
+        run_before = repo.detail(session, rid)
+    data = client.get(f"{BASE}/runs/{rid}/insights").json()
+    quality = data["quality_overview"]
+    assert quality["history_conflicts"][0]["fields"]["volume_shares"] == {"original": 11200, "comparison": 18200}
+    assert quality["mixed_count"] == quality["matched_count"] == 0
+    assert quality["same_conflict_count"] == 1 and quality["streak_sources"][0]["status"] == "conflict"
+    assert data["stocks"]["000001"]["price_status"] == "ok"
+    dynamic = client.get(f"{BASE}/report?run_id={rid}").text
+    board_report.export(db, tmp_path, rebuild=True)
+    offline = (tmp_path / f"{DAY}-{rid}.html").read_text(encoding="utf8")
+    for html in (dynamic, offline):
+        assert 'id="history-conflicts"' in html and "原值 11200 / 同批历史 18200" in html
+        assert "0 只跨来源" in html and "1 只同源冲突" in html
+    with db.session_scope() as session:
+        assert list(session.execute(select(BoardArchiveBar.__table__))) == raw_before
+        assert repo.detail(session, rid) == run_before
+
+
 def test_insights_use_requested_revision_and_preserve_missing_history(archive):
     client, db = archive
     rid = _save(db)

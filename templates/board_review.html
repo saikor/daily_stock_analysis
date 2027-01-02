@@ -186,11 +186,22 @@ details.panel{margin-top:14px}summary{font-weight:600}details p{font-size:13px;m
 {% endif %}</div>{% endfor %}
 </details>
 {% endif %}
+{% if q.history_conflicts %}
+<details class="diagnosis" id="history-conflicts" open><summary>同源历史量价冲突 <span>{{ q.history_conflicts|length }} 对已存凭据</span></summary>
+<p>保留原日线及同批历史值，不覆盖或加容差。下列差异不代表接口故障或已确认源端修订；候选使用这些日期的日线时，资格待核实。</p>
+{% set fields = {'volume_shares':'成交量（股）','open_fen':'开盘（分）','high_fen':'最高（分）','low_fen':'最低（分）','close_fen':'收盘（分）'} %}
+{% for row in q.history_conflicts %}
+<div class="row"><button type="button" data-drill="{{ row.code }}">{{ row.code }} {{ row.name or '' }} ↗</button>
+<span>{{ row.source }} · {{ row.anchor_date }} 核对 {{ row.previous_date }}</span>
+{% for key, values in row.fields.items() %}<span class="pill warn">{{ fields[key] }}：原值 {{ values.original }} / 同批历史 {{ values.comparison }}</span>{% endfor %}
+<small>原观察 {{ row.previous_observed_at or '未记录' }} · 凭据观察 {{ row.anchor_observed_at }}</small></div>
+{% endfor %}</details>
+{% endif %}
 {% if q.streak_sources %}
 {% set names = {'eastmoney':'东财','tencent':'腾讯','sina':'新浪'} %}
 {% set statuses = {'matched':'同批量价一致','conflict':'同批量价冲突','unknown':'缺同批核验','same':'原始同源','missing':'日线缺失或冲突'} %}
-<details class="diagnosis" id="streak-coverage"><summary>连板股日线来源 <span>{{ q.streak_sources|length }} 只中 {{ q.mixed_count }} 只跨来源，{{ q.matched_count }} 只核对一致</span></summary>
-<small>对照前一交易日与当日。跨来源时，须用当日同批历史核对前一日开高低收与成交量。来源一致仍需核对连板、首封和开板记录。</small>
+<details class="diagnosis" id="streak-coverage"><summary>连板股日线来源 <span>{{ q.streak_sources|length }} 只中 {{ q.mixed_count }} 只跨来源，{{ q.matched_count }} 只跨源核对一致{% if q.same_conflict_count %}，{{ q.same_conflict_count }} 只同源冲突{% endif %}</span></summary>
+<small>对照前一交易日与当日。跨来源时，须用当日同批历史核对前一日开高低收与成交量。同源已有凭据不一致也标记冲突；原始同源仅表示提供方相同，不代表逐项核验通过。仍需核对连板、首封和开板记录。</small>
 {% for row in q.streak_sources %}
 <div class="row"><button type="button" data-drill="{{ row.code }}">{{ row.code }} {{ row.name or '' }} ↗</button>
 <span>{{ names.get(row.previous,row.previous or '未知') }} → {{ names.get(row.current,row.current or '未知') }}</span>

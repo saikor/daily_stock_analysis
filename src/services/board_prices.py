@@ -34,6 +34,28 @@ def history_match(anchor, previous):
     return "matched"
 
 
+def same_source_history_conflicts(bars):
+    """Describe contradictory saved proofs without replacing either observation.
+
+    Missing or unusable proof does not establish a conflict. Use the existing
+    exact OHLCV and dated-proof checks, including for non-adjacent saved pairs.
+    """
+    by_date = {b["date"]: b for b in bars}
+    conflicts = []
+    for day, anchor in sorted(by_date.items()):
+        for prior_day, proof in sorted(anchor.get("comparison_history", {}).items()):
+            previous = by_date.get(prior_day)
+            if (not previous or anchor.get("source") != previous.get("source")
+                    or history_match(anchor, previous) != "conflict"):
+                continue
+            fields = {k: {"original": previous.get(k), "comparison": proof.get(k)} for k in OHLCV
+                      if type(previous.get(k)) is not int or previous[k] <= 0 or previous[k] != proof.get(k)}
+            conflicts.append({"anchor_date": day, "previous_date": prior_day, "source": anchor["source"],
+                              "anchor_observed_at": anchor["observed_at"],
+                              "previous_observed_at": previous.get("observed_at"), "fields": fields})
+    return conflicts
+
+
 def _targets(database, days):
     anchors = {}
     with database.session_scope() as session:

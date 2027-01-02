@@ -57,6 +57,28 @@ def _reason(row, text):
     return any(text in x for x in row["reasons"])
 
 
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+@pytest.mark.parametrize("anchor_index", [1, 2])
+def test_same_source_history_conflict_blocks_candidate_without_replacing_volume(source, anchor_index):
+    args = _fixture()
+    bars = args[1]["stocks"]["600000"]["bars"]
+    for bar in bars:
+        bar["source"] = source
+    previous, anchor = bars[anchor_index - 1:anchor_index + 1]
+    anchor["comparison_history"] = {previous["date"]: {
+        k: previous[k] for k in ("open_fen", "high_fen", "low_fen", "close_fen", "volume_shares")}}
+    assert screen(*args)["600000"]["selected"]
+    anchor["comparison_history"][previous["date"]]["volume_shares"] += 1
+    original = deepcopy(args)
+    row = screen(*args)["600000"]
+    assert not row["selected"] and row["rank"] is None
+    assert row["acceleration"] == "未知" and row["window"] is None
+    assert _reason(row, "同源历史量价冲突")
+    assert row["history_conflicts"][0]["fields"]["volume_shares"] == {
+        "original": previous["volume_shares"], "comparison": previous["volume_shares"] + 1}
+    assert args == original
+
+
 def test_acceleration_threshold_prior_divergence_and_continuation():
     cur, info, prev, old = args = _fixture()
     bars = info["stocks"]["600000"]["bars"]

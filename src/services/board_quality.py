@@ -3,7 +3,7 @@
 from collections import Counter
 
 from data_provider.board_daily import supports_daily
-from src.services.board_prices import history_match
+from src.services.board_prices import history_match, same_source_history_conflicts
 from src.services.board_outcome import pool_conflict
 
 
@@ -68,6 +68,8 @@ def _diagnostics(run, series, dates):
         status = "missing"
         if anchor and previous and anchor.get("source") and previous.get("source"):
             status = "same" if anchor["source"] == previous["source"] else history_match(anchor, previous)
+            if status == "same" and same_source_history_conflicts([previous, anchor]):
+                status = "conflict"
         streaks.append(dict(code=code, name=stock.get("name"), previous=(previous or {}).get("source"),
                             current=(anchor or {}).get("source"), status=status))
     source = run["sources"].get("themes", {})
@@ -78,8 +80,11 @@ def _diagnostics(run, series, dates):
                 checks.append(dict(name=error.split(":")[0], status="legacy"))
     return dict(theme_windows=windows, window_ready=sum(w["ready"] for w in windows),
                 member_checks=checks, streak_sources=streaks,
-                mixed_count=sum(s["status"] not in ("same", "missing") for s in streaks),
-                matched_count=sum(s["status"] == "matched" for s in streaks))
+                mixed_count=sum(bool(s["previous"] and s["current"] and s["previous"] != s["current"])
+                                for s in streaks),
+                matched_count=sum(s["status"] == "matched" for s in streaks),
+                same_conflict_count=sum(s["status"] == "conflict" and s["previous"] == s["current"]
+                                        for s in streaks))
 
 
 def _trend_day(run, quotes, dates):
@@ -199,6 +204,9 @@ def overview(run, series, dates, runs):
         "references": references, "announcements": len(announcements),
         "window_days": len(dates), "window_missing": window_missing,
         "price_issues": price_issues, "attribution_issues": attribution_issues,
+        "history_conflicts": [dict(issue, code=s["code"], name=s.get("name"))
+                              for s in run["stocks"]
+                              for issue in same_source_history_conflicts(series.get(s["code"], {}).get("bars", []))],
         "pool_conflicts": [issue for s in run["stocks"]
                            if (issue := pool_conflict(s, run.get("trade_date"), run.get("observed_at")))],
         "published_unknown": sum(not i.get("published_at") for i in announcements),

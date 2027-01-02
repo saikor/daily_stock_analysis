@@ -4,13 +4,15 @@ from collections import Counter, defaultdict, deque
 from datetime import datetime, time, timedelta, timezone
 from math import isfinite
 
-from src.services.board_prices import history_match
+from src.services.board_prices import history_match, same_source_history_conflicts
 from src.services.board_outcome import pool_conflict
 
 _SHANGHAI = timezone(timedelta(hours=8))
 _MAIN = ("000", "001", "002", "003", "600", "601", "603", "605")
 _TIERS = {"龙头候选": 0, "并列龙头候选": 0, "补涨候选": 1, "梯队前排": 2}
 _TOTAL, _PER_THEME = 5, 2
+_HISTORY_FIELDS = {"open_fen": "开盘（分）", "high_fen": "最高（分）", "low_fen": "最低（分）",
+                   "close_fen": "收盘（分）", "volume_shares": "成交量（股）"}
 
 
 def _local(stamp):
@@ -77,6 +79,8 @@ def _acceleration(stocks, bars, evidence):
     today, yesterday, _ = stocks
     if today.get("streak") == 1:
         return "首板不适用"
+    if same_source_history_conflicts([b for b in bars if b]):
+        return "未知"
 
     def step(i):
         s, prev = stocks[i:i + 2]
@@ -121,6 +125,7 @@ def _window(theme, bars, dates, code, cutoff):
         return None
     values = [bars.get(d) for d in dates[dates.index(start):]]
     if (not all(values)
+            or same_source_history_conflicts(values)
             or any(b["source"] != values[-1]["source"] and history_match(values[-1], b) != "matched"
                    for b in values[:-1])
             or not all(_positive(b["close_fen"]) for b in values)
@@ -348,6 +353,14 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
         if conflict:
             reasons.append("池价冲突：" + conflict["reason"])
         series = bars[code]
+        history_conflicts = same_source_history_conflicts(series.values())
+        if history_conflicts:
+            reasons.append("同源历史量价冲突，保留原值，候选资格待核实")
+            for issue in history_conflicts:
+                values = "、".join(f'{_HISTORY_FIELDS[k]} 原值 {v["original"]} / 同批历史 {v["comparison"]}'
+                                  for k, v in issue["fields"].items())
+                evidence.append(f'{issue["source"]} {issue["anchor_date"]} 核对 '
+                                f'{issue["previous_date"]}：{values}。')
         _checks(stock, series, dates if valid else [], observed, reasons, evidence)
         recent = [series.get(dates[-n]) if len(dates) >= n else None for n in (1, 2, 3)]
         acceleration = _acceleration([stock, prior.get(code), before.get(code)], recent, evidence)
@@ -410,6 +423,8 @@ def screen(current, insights, previous=None, older=None) -> dict[str, dict]:
                         "market": _market(current["closed"] if ready else None), "role": label, "theme": name,
                         "relay": relay, "window": window, "theme_key": key, "theme_closed": count if theme else None,
                         "reasons": reasons, "evidence": evidence, "contrast": None}
+        if history_conflicts:
+            result[code]["history_conflicts"] = history_conflicts
 
     _rank(result, stocks, keys, priority)
     return result

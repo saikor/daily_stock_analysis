@@ -126,6 +126,12 @@ def test_trend_uses_each_days_streaks_and_a_strictly_adjacent_price_pair():
     previous["volume_shares"] += 1
     assert _trend(run, quotes)["sources"] == {"conflict": 1}
     previous["source"] = "tencent"
+    assert _trend(run, quotes)["sources"] == {"conflict": 1}
+    assert _trend(run, quotes)["same"] == 0
+    result = _overview(run, {"000001": {"price_status": "ok", "bars": [previous, current]}})
+    assert result["mixed_count"] == 0 and result["same_conflict_count"] == 1
+    assert result["history_conflicts"][0]["fields"]["volume_shares"] == {"original": 1801, "comparison": 1800}
+    previous["volume_shares"] -= 1
     assert _trend(run, quotes)["same"] == 1
     days = ["2026-12-14", "2026-12-15", "2026-12-16"]
     prior, today = coverage_trend([run, _run()], quotes, days, calendar_ok=True)["days"]
@@ -179,6 +185,20 @@ def test_price_conflict_and_missing_reference_do_not_count_as_verified():
     assert (q["price_ok"], q["price_missing"], q["price_mismatch"], q["references"]) == (1, 0, 1, 0)
     assert q["window_missing"] == 3 and q["window_days"] == 2
     assert q["price_issues"] == [{"code": "000002", "name": None, "reason": "收盘价与股票池冲突"}]
+
+
+def test_same_source_history_diagnostics_include_broken_stocks_without_reclassifying_them():
+    run = _run()
+    fields = dict(open_fen=100, high_fen=110, low_fen=90, close_fen=105, volume_shares=7000)
+    bars = [dict(fields, date="2026-12-14", source="eastmoney", observed_at="2026-12-14T16:00:00"),
+            dict(fields, date="2026-12-15", source="eastmoney", observed_at="2026-12-15T16:00:00",
+                 comparison_history={"2026-12-14": dict(fields, volume_shares=7001)})]
+    original = deepcopy((run, bars))
+    result = _overview(run, {"000002": {"price_status": "ok", "bars": bars}})
+    assert result["history_conflicts"][0]["code"] == "000002"
+    assert result["history_conflicts"][0]["fields"]["volume_shares"] == {"original": 7000, "comparison": 7001}
+    assert not result["streak_sources"] and result["price_mismatch"] == 0
+    assert (run, bars) == original
 
 
 def test_unsupported_symbol_is_retained_and_explained():
